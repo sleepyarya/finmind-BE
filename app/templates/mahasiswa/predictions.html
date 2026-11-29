@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Prediksi ML &mdash; FinMind{% endblock %}
+
+{% block content %}
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-7">
+  <div>
+    <h1 class="text-2xl font-bold text-white tracking-tight">Inteligensi Pengeluaran ML</h1>
+    <p class="text-sm text-slate-400 mt-0.5">
+      Peramalan Random Forest Regressor &amp; Segmentasi K-Means untuk periode
+      <span class="text-cyan-400 font-medium">{{ target_month | month_id }}</span>
+    </p>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-2.5">
+    <form method="GET" action="/mahasiswa/predictions" class="flex items-center gap-2">
+      <input
+        type="month"
+        name="target_month"
+        value="{{ target_month }}"
+        onchange="this.form.submit()"
+        class="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white"
+      />
+    </form>
+
+    <form method="POST" action="/mahasiswa/predictions/run">
+      <input type="hidden" name="target_month" value="{{ target_month }}" />
+      <button
+        type="submit"
+        class="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 text-xs font-bold transition cursor-pointer"
+      >
+        Jalankan Ulang Prediksi
+      </button>
+    </form>
+  </div>
+</div>
+
+<!-- Model Metadata Cards -->
+<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+  <div class="fm-card rounded-2xl p-5">
+    <div class="text-xs text-slate-400">Prediksi Total Pengeluaran</div>
+    <div class="text-2xl font-bold text-cyan-300 mt-1.5">{{ forecast.ml_predicted_expense | rupiah }}</div>
+    <div class="text-xs text-slate-400 mt-2">Realisasi: {{ forecast.current_expense | rupiah }}</div>
+  </div>
+  <div class="fm-card rounded-2xl p-5">
+    <div class="text-xs text-slate-400">Proyeksi Sisa Akhir</div>
+    <div class="text-2xl font-bold mt-1.5 {{ 'text-emerald-400' if (budget_row.projected_end_balance | float) >= 0 else 'text-rose-400' }}">
+      {{ budget_row.projected_end_balance | rupiah }}
+    </div>
+    <div class="text-xs text-slate-400 mt-2">Dari batas {{ budget_row.monthly_budget | rupiah }}</div>
+  </div>
+  <div class="fm-card rounded-2xl p-5">
+    <div class="text-xs text-slate-400">Klaster Perilaku (K-Means)</div>
+    <div class="text-lg font-bold text-white mt-1.5">{{ forecast.cluster_analysis.cluster_label }}</div>
+    <div class="text-xs text-cyan-400 mt-2">Status Risiko: {{ budget_row.risk_status | upper }}</div>
+  </div>
+  <div class="fm-card rounded-2xl p-5">
+    <div class="text-xs text-slate-400">Confidence &amp; Sampel Data</div>
+    <div class="text-2xl font-bold text-emerald-400 mt-1.5">{{ (forecast.ml_confidence * 100) | round(0) | int }}%</div>
+    <div class="text-xs text-slate-400 mt-2">
+      {{ forecast.training_samples }} transaksi historis ({{ forecast.model_mode }})
+    </div>
+  </div>
+</div>
+
+<!-- Category Prediction Table & K-Means Feature Vector -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+  <div class="lg:col-span-2 fm-card rounded-2xl p-5">
+    <h2 class="text-base font-semibold text-white mb-1">Rincian Prediksi per Kategori (Random Forest)</h2>
+    <p class="text-xs text-slate-400 mb-4">Estimasi pengeluaran hingga akhir bulan berdasarkan pola harian &amp; kategori</p>
+
+    {% if forecast.category_predictions %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-slate-800 text-xs text-slate-400">
+              <th class="py-2.5 pr-4 font-medium">Kategori</th>
+              <th class="py-2.5 pr-4 text-right font-medium">Realisasi Saat Ini</th>
+              <th class="py-2.5 pr-4 text-right font-medium">Prediksi Akhir Bulan</th>
+              <th class="py-2.5 text-right font-medium">Porsi</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/70">
+            {% for item in forecast.category_predictions %}
+              <tr class="hover:bg-slate-800/30 transition">
+                <td class="py-3 pr-4 text-xs font-medium text-white">{{ item.kategori }}</td>
+                <td class="py-3 pr-4 text-right text-xs text-slate-300">{{ item.actual_expense | rupiah }}</td>
+                <td class="py-3 pr-4 text-right text-xs font-semibold text-cyan-300">{{ item.predicted_expense | rupiah }}</td>
+                <td class="py-3 text-right text-xs text-slate-400">{{ item.share_percent }}%</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-8 text-center text-xs text-slate-400">
+        Belum ada transaksi pengeluaran pada periode {{ target_month | month_id }}, sehingga prediksi per kategori bernilai Rp 0. Catat transaksi pengeluaran terlebih dahulu untuk melihat peramalan Random Forest.
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="fm-card rounded-2xl p-5 space-y-4">
+    <div>
+      <span class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Analisis Klaster K-Means</span>
+      <h3 class="text-lg font-bold text-white mt-1">{{ forecast.cluster_analysis.cluster_label }}</h3>
+      <p class="text-xs text-slate-300 mt-2 leading-relaxed">
+        {{ forecast.cluster_analysis.description }}
+      </p>
+    </div>
+
+    <div class="space-y-3 pt-3 border-t border-slate-800 text-xs">
+      <div>
+        <div class="flex justify-between mb-1">
+          <span class="text-slate-400">Rasio Utilisasi Anggaran</span>
+          <span class="text-white font-medium">{{ (forecast.cluster_analysis.budget_utilization_ratio * 100) | round(1) }}%</span>
+        </div>
+        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+          {% set util_bar = (forecast.cluster_analysis.budget_utilization_ratio * 100) | round(0) | int %}
+          <div class="bg-cyan-400 h-full rounded-full" style="width: {{ util_bar if util_bar <= 100 else 100 }}%"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-1">
+          <span class="text-slate-400">Rasio Belanja Diskresioner</span>
+          <span class="text-white font-medium">{{ (forecast.cluster_analysis.discretionary_ratio * 100) | round(1) }}%</span>
+        </div>
+        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+          <div class="bg-amber-400 h-full rounded-full" style="width: {{ (forecast.cluster_analysis.discretionary_ratio * 100) | round(0) | int }}%"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-1">
+          <span class="text-slate-400">Rasio Akhir Pekan</span>
+          <span class="text-white font-medium">{{ (forecast.cluster_analysis.weekend_spend_ratio * 100) | round(1) }}%</span>
+        </div>
+        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+          <div class="bg-emerald-400 h-full rounded-full" style="width: {{ (forecast.cluster_analysis.weekend_spend_ratio * 100) | round(0) | int }}%"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3.5 text-xs text-emerald-200 leading-relaxed">
+      <div class="font-semibold text-emerald-300 mb-1">Rekomendasi FinMind:</div>
+      {{ forecast.cluster_analysis.recommendation }}
+    </div>
+  </div>
+</div>
+{% endblock %}
+

@@ -1,0 +1,350 @@
+{% extends "base.html" %}
+{% block title %}Transaksi &mdash; FinMind{% endblock %}
+
+{% block content %}
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-7">
+  <div>
+    <h1 class="text-2xl font-bold text-white tracking-tight">Buku Transaksi</h1>
+    <p class="text-sm text-slate-400 mt-0.5">
+      Kelola pemasukan dan pengeluaran periode <span class="text-emerald-400 font-medium">{{ target_month | month_id }}</span>
+    </p>
+  </div>
+
+  <form method="GET" action="/mahasiswa/transactions" class="flex flex-wrap items-center gap-2.5">
+    <input
+      type="month"
+      name="target_month"
+      value="{{ target_month }}"
+      onchange="this.form.submit()"
+      class="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+    />
+    <select
+      name="jenis"
+      onchange="this.form.submit()"
+      class="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+    >
+      <option value="">Semua Jenis</option>
+      <option value="pemasukan" {{ 'selected' if filter_jenis == 'pemasukan' else '' }}>Pemasukan</option>
+      <option value="pengeluaran" {{ 'selected' if filter_jenis == 'pengeluaran' else '' }}>Pengeluaran</option>
+    </select>
+    <select
+      name="kategori"
+      onchange="this.form.submit()"
+      class="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+    >
+      <option value="">Semua Kategori</option>
+      {% for cat in categories %}
+        <option value="{{ cat.nama }}" {{ 'selected' if filter_kategori == cat.nama else '' }}>{{ cat.nama }} ({{ cat.jenis }})</option>
+      {% endfor %}
+    </select>
+    <button
+      type="submit"
+      class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-white border border-slate-700 transition"
+    >
+      Terapkan Filter
+    </button>
+  </form>
+</div>
+
+<!-- Period Summary -->
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+  <div class="fm-card rounded-2xl p-4">
+    <div class="flex items-center justify-between">
+      <span class="text-xs text-slate-400">Total Pemasukan</span>
+      <span class="text-[11px] px-2 py-0.5 rounded-full {{ 'bg-cyan-500/15 text-cyan-300' if income_source == 'anggaran' else ('bg-emerald-500/15 text-emerald-300' if income_source == 'transaksi' else 'bg-slate-800 text-slate-400') }}">
+        {{ 'Alokasi Anggaran' if income_source == 'anggaran' else ('Aktual' if income_source == 'transaksi' else 'Kosong') }}
+      </span>
+    </div>
+    <div class="text-xl font-bold text-emerald-400 mt-1">{{ total_income | rupiah }}</div>
+    {% if income_source == 'anggaran' %}
+      <div class="text-[11px] text-slate-400 mt-1">Acuan batas anggaran bulanan</div>
+    {% endif %}
+  </div>
+  <div class="fm-card rounded-2xl p-4">
+    <div class="text-xs text-slate-400">Total Pengeluaran</div>
+    <div class="text-xl font-bold text-rose-400 mt-1">{{ total_expense | rupiah }}</div>
+  </div>
+  <div class="fm-card rounded-2xl p-4">
+    <div class="text-xs text-slate-400">Selisih Bersih</div>
+    <div class="text-xl font-bold mt-1 {{ 'text-emerald-300' if net_cashflow >= 0 else 'text-rose-300' }}">
+      {{ net_cashflow | rupiah }}
+    </div>
+  </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+  <!-- Form Tambah Transaksi -->
+  <div class="fm-card rounded-2xl p-5 h-fit">
+    <h2 class="text-base font-semibold text-white mb-1">Tambah Transaksi</h2>
+    <p class="text-xs text-slate-400 mb-4">Realisasi &amp; prediksi ML langsung tersinkron ke Supabase</p>
+
+    <form action="/mahasiswa/transactions" method="POST" class="space-y-3.5">
+      <input type="hidden" name="next_url" value="/mahasiswa/transactions" />
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Jenis Transaksi</label>
+        <select
+          name="jenis"
+          id="txJenis"
+          onchange="filterCategoryOptions('txJenis', 'txKategori')"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        >
+          <option value="pengeluaran">Pengeluaran</option>
+          <option value="pemasukan">Pemasukan</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Kategori</label>
+        <select
+          name="kategori"
+          id="txKategori"
+          required
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        >
+          {% for cat in categories %}
+            <option value="{{ cat.nama }}" data-jenis="{{ cat.jenis }}">{{ cat.nama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Nominal (Rp)</label>
+        <input
+          type="number"
+          name="nominal"
+          min="1"
+          step="any"
+          value=""
+          required
+          placeholder="Contoh: 25000"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Tanggal</label>
+        <input
+          type="date"
+          name="tanggal"
+          required
+          value="{{ today_iso }}"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Catatan</label>
+        <input
+          type="text"
+          name="catatan"
+          placeholder="Opsional (mis. Buku praktikum)"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <button
+        type="submit"
+        class="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-semibold py-2.5 text-sm transition cursor-pointer"
+      >
+        Simpan Transaksi
+      </button>
+    </form>
+  </div>
+
+  <!-- Tabel Transaksi -->
+  <div class="lg:col-span-2 fm-card rounded-2xl p-5">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-base font-semibold text-white">Daftar Transaksi ({{ transactions | length }})</h2>
+    </div>
+
+    {% if transactions %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-slate-800 text-xs text-slate-400">
+              <th class="py-2.5 pr-3 font-medium">Tanggal</th>
+              <th class="py-2.5 pr-3 font-medium">Kategori</th>
+              <th class="py-2.5 pr-3 font-medium">Catatan</th>
+              <th class="py-2.5 pr-3 font-medium">Jenis</th>
+              <th class="py-2.5 pr-3 text-right font-medium">Nominal</th>
+              <th class="py-2.5 text-right font-medium">Aksi</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/70">
+            {% for tx in transactions %}
+              <tr class="hover:bg-slate-800/30 transition">
+                <td class="py-3 pr-3 text-xs text-slate-300 whitespace-nowrap">{{ tx.tanggal | date_id }}</td>
+                <td class="py-3 pr-3 text-xs font-medium text-white">{{ tx.kategori }}</td>
+                <td class="py-3 pr-3 text-xs text-slate-400">{{ tx.catatan or '-' }}</td>
+                <td class="py-3 pr-3">
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium {{ 'bg-emerald-500/15 text-emerald-300' if tx.jenis == 'pemasukan' else 'bg-rose-500/15 text-rose-300' }}">
+                    {{ tx.jenis | capitalize }}
+                  </span>
+                </td>
+                <td class="py-3 pr-3 text-right text-xs font-semibold whitespace-nowrap {{ 'text-emerald-400' if tx.jenis == 'pemasukan' else 'text-rose-300' }}">
+                  {{ '+' if tx.jenis == 'pemasukan' else '-' }}{{ tx.nominal | rupiah }}
+                </td>
+                <td class="py-3 text-right whitespace-nowrap space-x-1.5">
+                  <button
+                    type="button"
+                    data-id="{{ tx.id }}"
+                    data-jenis="{{ tx.jenis }}"
+                    data-kategori="{{ tx.kategori }}"
+                    data-nominal="{{ tx.nominal | float }}"
+                    data-tanggal="{{ tx.tanggal.isoformat() }}"
+                    data-catatan="{{ tx.catatan or '' }}"
+                    onclick="openEditModal(this)"
+                    class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 text-[11px] border border-slate-700 hover:border-cyan-500/40 transition"
+                  >
+                    Edit
+                  </button>
+                  <form action="/mahasiswa/transactions/{{ tx.id }}/delete" method="POST" class="inline">
+                    <input type="hidden" name="target_month" value="{{ target_month }}" />
+                    <button
+                      type="submit"
+                      onclick="return confirm('Hapus transaksi ini?')"
+                      class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 text-[11px] border border-slate-700 hover:border-rose-500/40 transition"
+                    >
+                      Hapus
+                    </button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-8 text-center text-xs text-slate-400">
+        Tidak ada transaksi ditemukan untuk filter ini.
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Edit Transaction Modal -->
+<div id="editModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="fm-card rounded-2xl p-6 w-full max-w-md shadow-2xl">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-base font-semibold text-white">Edit Transaksi</h3>
+      <button type="button" onclick="closeEditModal()" class="text-xs text-slate-400 hover:text-white">Tutup</button>
+    </div>
+
+    <form id="editTxForm" method="POST" class="space-y-3.5">
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Jenis Transaksi</label>
+        <select
+          name="jenis"
+          id="editJenis"
+          onchange="filterCategoryOptions('editJenis', 'editKategori')"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white"
+        >
+          <option value="pengeluaran">Pengeluaran</option>
+          <option value="pemasukan">Pemasukan</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Kategori</label>
+        <select
+          name="kategori"
+          id="editKategori"
+          required
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white"
+        >
+          {% for cat in categories %}
+            <option value="{{ cat.nama }}" data-jenis="{{ cat.jenis }}">{{ cat.nama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Nominal (Rp)</label>
+        <input
+          type="number"
+          name="nominal"
+          id="editNominal"
+          min="1"
+          step="any"
+          value=""
+          required
+          placeholder="Contoh: 25000"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white"
+        />
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Tanggal</label>
+        <input
+          type="date"
+          name="tanggal"
+          id="editTanggal"
+          required
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white"
+        />
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Catatan</label>
+        <input
+          type="text"
+          name="catatan"
+          id="editCatatan"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white"
+        />
+      </div>
+
+      <div class="flex gap-2.5 pt-2">
+        <button type="button" onclick="closeEditModal()" class="flex-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 text-sm">
+          Batal
+        </button>
+        <button type="submit" class="flex-1 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-semibold py-2.5 text-sm">
+          Simpan Perubahan
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function filterCategoryOptions(jenisId, kategoriId, preferredVal = null) {
+    const jenis = document.getElementById(jenisId).value;
+    const select = document.getElementById(kategoriId);
+    let firstMatch = null;
+    let foundPreferred = false;
+    for (const opt of select.options) {
+      const match = opt.dataset.jenis === jenis;
+      opt.hidden = !match;
+      opt.disabled = !match;
+      if (match && !firstMatch) firstMatch = opt;
+      if (match && preferredVal && opt.value === preferredVal) {
+        opt.selected = true;
+        foundPreferred = true;
+      }
+    }
+    if (!foundPreferred && firstMatch) {
+      select.value = firstMatch.value;
+    }
+  }
+
+  function openEditModal(btn) {
+    const d = btn.dataset;
+    document.getElementById('editTxForm').action = `/mahasiswa/transactions/${d.id}/update`;
+    document.getElementById('editJenis').value = d.jenis;
+    filterCategoryOptions('editJenis', 'editKategori', d.kategori);
+    const nom = parseFloat(d.nominal);
+    document.getElementById('editNominal').value = Number.isInteger(nom) ? nom : d.nominal;
+    document.getElementById('editTanggal').value = d.tanggal;
+    document.getElementById('editCatatan').value = d.catatan || '';
+    document.getElementById('editModal').classList.remove('hidden');
+  }
+
+  function closeEditModal() {
+    document.getElementById('editModal').classList.add('hidden');
+  }
+
+  filterCategoryOptions('txJenis', 'txKategori');
+</script>
+{% endblock %}

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}{{ app_name or 'FinMind' }}{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            slate: {
+              950: '#020617',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/css/app.css" />
+  {% block head_extra %}{% endblock %}
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+  <div class="min-h-screen flex flex-col lg:flex-row">
+    <!-- Mobile Top Bar -->
+    <header class="lg:hidden flex items-center justify-between px-4 py-3 bg-slate-900/90 border-b border-slate-800 sticky top-0 z-40 backdrop-blur">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-slate-950 font-bold text-sm">
+          FM
+        </div>
+        <span class="font-semibold tracking-tight text-white">FinMind</span>
+      </div>
+      <button
+        type="button"
+        onclick="document.getElementById('mobile-sidebar').classList.toggle('hidden')"
+        class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm border border-slate-700"
+      >
+        Menu
+      </button>
+    </header>
+
+    <!-- Sidebar -->
+    <aside
+      id="mobile-sidebar"
+      class="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-slate-900/95 border-r border-slate-800 z-30"
+    >
+      <div class="flex items-center gap-3 px-6 py-5 border-b border-slate-800/80">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/20">
+          FM
+        </div>
+        <div>
+          <div class="font-bold text-white tracking-tight leading-none">FinMind</div>
+          <div class="text-xs text-slate-400 mt-1">Smart Finance &amp; ML</div>
+        </div>
+      </div>
+
+      <nav class="flex-1 px-4 py-5 space-y-1.5 overflow-y-auto">
+        {% if user.role == 'admin' %}
+          <div class="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Admin Panel
+          </div>
+          <a
+            href="/admin/dashboard{% if target_month %}?target_month={{ target_month }}{% endif %}"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' if active_page == 'admin_dashboard' else 'text-slate-300 hover:bg-slate-800/70 hover:text-white' }}"
+          >
+            <span>Monitoring Keuangan</span>
+          </a>
+          <a
+            href="/categories"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' if active_page == 'categories' else 'text-slate-300 hover:bg-slate-800/70 hover:text-white' }}"
+          >
+            <span>Kategori Global</span>
+          </a>
+        {% else %}
+          <div class="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Menu Mahasiswa
+          </div>
+          <a
+            href="/mahasiswa/dashboard{% if target_month %}?target_month={{ target_month }}{% endif %}"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' if active_page == 'dashboard' else 'text-slate-300 hover:bg-slate-800/70 hover:text-white' }}"
+          >
+            <span>Dashboard</span>
+          </a>
+          <a
+            href="/mahasiswa/transactions{% if target_month %}?target_month={{ target_month }}{% endif %}"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' if active_page == 'transactions' else 'text-slate-300 hover:bg-slate-800/70 hover:text-white' }}"
+          >
+            <span>Transaksi</span>
+          </a>
+          <a
+            href="/mahasiswa/budgets{% if target_month %}?target_month={{ target_month }}{% endif %}"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' if active_page == 'budgets' else 'text-slate-300 hover:bg-slate-800/70 hover:text-white' }}"
+          >
+            <span>Anggaran Bulanan</span>
+          </a>
+          <a
+            href="/mahasiswa/predictions{% if target_month %}?target_month={{ target_month }}{% endif %}"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' if active_page == 'predictions' else 'text-slate-300 hover:bg-slate-800/70 hover:text-white' }}"
+          >
+            <span>Prediksi ML</span>
+          </a>
+          <a
+            href="/mahasiswa/categories"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' if active_page == 'categories' else 'text-slate-300 hover:bg-slate-800/70 hover:text-white' }}"
+          >
+            <span>Kategori</span>
+          </a>
+        {% endif %}
+
+        <div class="pt-4 mt-4 border-t border-slate-800/80">
+          <a
+            href="/docs"
+            target="_blank"
+            class="flex items-center justify-between px-3 py-2 rounded-xl text-xs text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 transition"
+          >
+            <span>REST API Docs</span>
+            <span class="text-slate-500">/docs</span>
+          </a>
+        </div>
+      </nav>
+
+      <!-- User Profile Footer -->
+      <div class="p-4 border-t border-slate-800/80 bg-slate-900/60">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-sm font-semibold text-white truncate">{{ user.nama }}</p>
+            <p class="text-xs text-slate-400 truncate">
+              {{ user.nim }} &middot;
+              <span class="uppercase text-emerald-400 font-medium">{{ user.role }}</span>
+            </p>
+          </div>
+          <a
+            href="/logout"
+            class="shrink-0 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 hover:text-rose-300 text-slate-300 text-xs font-medium border border-slate-700 hover:border-rose-500/40 transition"
+          >
+            Keluar
+          </a>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 lg:pl-64">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        {% if flash_msg %}
+          <div class="mb-6 rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-4 py-3 text-sm text-emerald-300 flex items-center justify-between">
+            <span>{{ flash_msg }}</span>
+          </div>
+        {% endif %}
+        {% if flash_err %}
+          <div class="mb-6 rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-sm text-rose-300 flex items-center justify-between">
+            <span>{{ flash_err }}</span>
+          </div>
+        {% endif %}
+
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>
+

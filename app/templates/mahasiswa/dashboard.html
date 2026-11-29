@@ -1,0 +1,485 @@
+{% extends "base.html" %}
+{% block title %}Dashboard Mahasiswa &mdash; FinMind{% endblock %}
+
+{% block content %}
+<!-- Header & Month Filter -->
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-7">
+  <div>
+    <h1 class="text-2xl font-bold text-white tracking-tight">
+      Halo, {{ user.nama }}
+    </h1>
+    <p class="text-sm text-slate-400 mt-0.5">
+      Ringkasan realisasi keuangan &amp; proyeksi ML periode
+      <span class="text-emerald-400 font-medium">{{ target_month | month_id }}</span>
+    </p>
+  </div>
+
+  <form method="GET" action="/mahasiswa/dashboard" class="flex items-center gap-2.5">
+    <label for="target_month" class="text-xs text-slate-400 font-medium">Periode:</label>
+    <input
+      id="target_month"
+      name="target_month"
+      type="month"
+      value="{{ target_month }}"
+      onchange="this.form.submit()"
+      class="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+    />
+    <button
+      type="submit"
+      class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 transition"
+    >
+      Filter
+    </button>
+  </form>
+</div>
+
+<!-- Risk Status Banner -->
+{% set risk = summary.risk_status %}
+<div class="mb-6 rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4
+  {% if risk == 'overbudget' %}
+    bg-rose-500/10 border-rose-500/30
+  {% elif risk == 'warning' %}
+    bg-amber-500/10 border-amber-500/30
+  {% else %}
+    bg-emerald-500/10 border-emerald-500/30
+  {% endif %}
+">
+  <div class="flex items-start sm:items-center gap-3.5">
+    <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider
+      {% if risk == 'overbudget' %}
+        bg-rose-500/20 text-rose-300 border border-rose-500/40
+      {% elif risk == 'warning' %}
+        bg-amber-500/20 text-amber-300 border border-amber-500/40
+      {% else %}
+        bg-emerald-500/20 text-emerald-300 border border-emerald-500/40
+      {% endif %}
+    ">
+      {{ risk }}
+    </span>
+    <div>
+      <div class="text-sm font-semibold text-white">
+        {% if summary.monthly_budget <= 0 %}
+          Batas anggaran untuk {{ target_month | month_id }} belum diatur
+        {% elif risk == 'overbudget' %}
+          Peringatan Overbudget: Proyeksi atau realisasi melampaui batas anggaran!
+        {% elif risk == 'warning' %}
+          Waspada Anggaran: Penggunaan telah mencapai &ge;80% dari batas bulanan
+        {% else %}
+          Kondisi Keuangan Aman: Realisasi &amp; proyeksi ML terkendali di bawah anggaran
+        {% endif %}
+      </div>
+      <div class="text-xs text-slate-300/80 mt-0.5">
+        Klaster K-Means: <span class="font-medium text-cyan-300">{{ summary.spending_cluster }}</span>
+        &middot; Mode ML: <span class="text-slate-300">{{ summary.ml_mode }}</span>
+        (Confidence {{ (summary.ml_confidence * 100) | round(0) | int }}%)
+      </div>
+    </div>
+  </div>
+
+  <a
+    href="/mahasiswa/budgets?target_month={{ target_month }}"
+    class="shrink-0 inline-flex items-center justify-center px-4 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-xs font-semibold text-white border border-slate-700 transition"
+  >
+    Atur Anggaran
+  </a>
+</div>
+
+<!-- 4 Primary KPI Cards -->
+<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+  <!-- Card 1: Pemasukan / Sumber Dana -->
+  <div class="fm-card rounded-2xl p-5">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-medium text-slate-400">Total Pemasukan</span>
+      <span class="text-[11px] px-2 py-0.5 rounded-full {{ 'bg-cyan-500/15 text-cyan-300' if summary.income_source == 'anggaran' else 'bg-emerald-500/15 text-emerald-300' }}">
+        {{ 'Alokasi Anggaran' if summary.income_source == 'anggaran' else ('Aktual' if summary.income_source == 'transaksi' else 'Kosong') }}
+      </span>
+    </div>
+    <div class="text-2xl font-bold text-emerald-400 mt-2">
+      {{ summary.total_income | rupiah }}
+    </div>
+    <div class="text-xs text-slate-400 mt-2">
+      Arus kas bersih:
+      <span class="font-medium {{ 'text-emerald-300' if summary.net_cashflow >= 0 else 'text-rose-300' }}">
+        {{ summary.net_cashflow | rupiah }}
+      </span>
+    </div>
+  </div>
+
+  <!-- Card 2: Realisasi Pengeluaran -->
+  <div class="fm-card rounded-2xl p-5">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-medium text-slate-400">Realisasi Pengeluaran</span>
+      <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+        {{ summary.actual_utilization_pct }}%
+      </span>
+    </div>
+    <div class="text-2xl font-bold text-white mt-2">
+      {{ summary.current_expense | rupiah }}
+    </div>
+    <div class="text-xs text-slate-400 mt-2">
+      Anggaran: <span class="text-slate-200 font-medium">{{ summary.monthly_budget | rupiah }}</span>
+    </div>
+  </div>
+
+  <!-- Card 3: Sisa Anggaran Riil -->
+  <div class="fm-card rounded-2xl p-5">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-medium text-slate-400">Sisa Anggaran Riil</span>
+      <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">Anggaran - Real</span>
+    </div>
+    <div class="text-2xl font-bold mt-2 {{ 'text-emerald-400' if summary.real_remaining_budget >= 0 else 'text-rose-400' }}">
+      {{ summary.real_remaining_budget | rupiah }}
+    </div>
+    <div class="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+      {% set bar_act = summary.actual_utilization_pct if summary.actual_utilization_pct <= 100 else 100 %}
+      <div
+        class="h-full rounded-full {{ 'bg-rose-500' if summary.actual_utilization_pct > 100 else ('bg-amber-400' if summary.actual_utilization_pct >= 80 else 'bg-emerald-400') }}"
+        style="width: {{ bar_act }}%"
+      ></div>
+    </div>
+  </div>
+
+  <!-- Card 4: Prediksi ML & Proyeksi Akhir -->
+  <div class="fm-card fm-glow-cyan rounded-2xl p-5 border-cyan-500/30">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-medium text-cyan-300">Prediksi Pengeluaran ML</span>
+      <span class="text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300">
+        {{ summary.projected_utilization_pct }}%
+      </span>
+    </div>
+    <div class="text-2xl font-bold text-cyan-300 mt-2">
+      {{ summary.ml_predicted_expense | rupiah }}
+    </div>
+    <div class="text-xs text-slate-400 mt-2">
+      Proyeksi Akhir:
+      <span class="font-semibold {{ 'text-emerald-300' if summary.projected_end_balance >= 0 else 'text-rose-400' }}">
+        {{ summary.projected_end_balance | rupiah }}
+      </span>
+    </div>
+  </div>
+</div>
+
+<!-- Charts Section -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+  <!-- Line Chart: Daily Cumulative vs ML Forecast -->
+  <div class="lg:col-span-2 fm-card rounded-2xl p-5">
+    <div class="flex items-center justify-between mb-4">
+      <div>
+        <h2 class="text-base font-semibold text-white">Kurva Pengeluaran &amp; Proyeksi ML</h2>
+        <p class="text-xs text-slate-400">Perbandingan kumulatif realisasi vs prediksi Random Forest</p>
+      </div>
+      <a href="/mahasiswa/predictions?target_month={{ target_month }}" class="text-xs text-cyan-400 hover:text-cyan-300 font-medium">
+        Detail ML &rarr;
+      </a>
+    </div>
+    <div class="h-72">
+      <canvas id="trendChart"></canvas>
+    </div>
+  </div>
+
+  <!-- K-Means Behavioral Cluster & Quick Actions -->
+  <div class="space-y-6">
+    <div class="fm-card rounded-2xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <span class="text-xs font-semibold uppercase tracking-wider text-cyan-400">K-Means Behavior</span>
+        <span class="text-xs px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+          Cluster {{ summary.cluster_analysis.cluster_id + 1 }}/3
+        </span>
+      </div>
+      <h3 class="text-lg font-bold text-white">{{ summary.cluster_analysis.cluster_label }}</h3>
+      <p class="text-xs text-slate-300/90 mt-2 leading-relaxed">
+        {{ summary.cluster_analysis.description }}
+      </p>
+      <div class="mt-4 pt-3 border-t border-slate-800 space-y-2 text-xs">
+        <div class="flex justify-between">
+          <span class="text-slate-400">Pengeluaran Akhir Pekan</span>
+          <span class="text-white font-medium">{{ (summary.cluster_analysis.weekend_spend_ratio * 100) | round(1) }}%</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Rasio Gaya Hidup / Diskresioner</span>
+          <span class="text-white font-medium">{{ (summary.cluster_analysis.discretionary_ratio * 100) | round(1) }}%</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Frekuensi Transaksi</span>
+          <span class="text-white font-medium">{{ summary.cluster_analysis.tx_frequency_per_week }}x / minggu</span>
+        </div>
+      </div>
+      <div class="mt-4 rounded-xl bg-slate-950/70 border border-slate-800 p-3 text-xs text-emerald-300/90">
+        {{ summary.cluster_analysis.recommendation }}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Category Breakdown Chart + Quick Add Transaction -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+  <div class="lg:col-span-2 fm-card rounded-2xl p-5">
+    <div class="flex items-center justify-between mb-4">
+      <div>
+        <h2 class="text-base font-semibold text-white">Rincian Prediksi per Kategori</h2>
+        <p class="text-xs text-slate-400">Realisasi aktual vs estimasi akhir bulan per kategori pengeluaran</p>
+      </div>
+    </div>
+    <div class="h-72">
+      <canvas id="categoryChart"></canvas>
+    </div>
+  </div>
+
+  <!-- Quick Add Transaction Form -->
+  <div class="fm-card rounded-2xl p-5">
+    <h2 class="text-base font-semibold text-white mb-1">Catat Transaksi Cepat</h2>
+    <p class="text-xs text-slate-400 mb-4">Otomatis memperbarui realisasi &amp; prediksi ML</p>
+    <form action="/mahasiswa/transactions" method="POST" class="space-y-3">
+      <input type="hidden" name="next_url" value="/mahasiswa/dashboard" />
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="block text-[11px] font-medium text-slate-400 mb-1">Jenis</label>
+          <select
+            name="jenis"
+            id="quickJenis"
+            onchange="filterQuickCategories()"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+          >
+            <option value="pengeluaran">Pengeluaran</option>
+            <option value="pemasukan">Pemasukan</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-slate-400 mb-1">Tanggal</label>
+          <input
+            type="date"
+            name="tanggal"
+            required
+            value="{{ today_iso }}"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Kategori</label>
+        <select
+          name="kategori"
+          id="quickKategori"
+          required
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        >
+          {% for cat in categories %}
+            <option value="{{ cat.nama }}" data-jenis="{{ cat.jenis }}">
+              {{ cat.nama }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Nominal (Rp)</label>
+        <input
+          type="number"
+          name="nominal"
+          min="1"
+          step="any"
+          value=""
+          required
+          placeholder="Contoh: 25000"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-medium text-slate-400 mb-1">Catatan (Opsional)</label>
+        <input
+          type="text"
+          name="catatan"
+          placeholder="Makan siang kantin"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <button
+        type="submit"
+        class="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 text-xs transition cursor-pointer"
+      >
+        Simpan Transaksi
+      </button>
+    </form>
+  </div>
+</div>
+
+<!-- Recent Transactions Table -->
+<div class="fm-card rounded-2xl p-5">
+  <div class="flex items-center justify-between mb-4">
+    <div>
+      <h2 class="text-base font-semibold text-white">Transaksi Terbaru ({{ target_month | month_id }})</h2>
+      <p class="text-xs text-slate-400">8 transaksi terakhir pada periode terpilih</p>
+    </div>
+    <a href="/mahasiswa/transactions?target_month={{ target_month }}" class="text-xs text-emerald-400 hover:text-emerald-300 font-medium">
+      Lihat Semua &rarr;
+    </a>
+  </div>
+
+  {% if summary.recent_transactions %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-sm">
+        <thead>
+          <tr class="border-b border-slate-800 text-xs text-slate-400">
+            <th class="py-2.5 pr-4 font-medium">Tanggal</th>
+            <th class="py-2.5 pr-4 font-medium">Kategori</th>
+            <th class="py-2.5 pr-4 font-medium">Catatan</th>
+            <th class="py-2.5 pr-4 font-medium">Jenis</th>
+            <th class="py-2.5 text-right font-medium">Nominal</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/70">
+          {% for tx in summary.recent_transactions %}
+            <tr class="hover:bg-slate-800/30 transition">
+              <td class="py-3 pr-4 text-xs text-slate-300 whitespace-nowrap">{{ tx.tanggal | date_id }}</td>
+              <td class="py-3 pr-4 text-xs font-medium text-white">{{ tx.kategori }}</td>
+              <td class="py-3 pr-4 text-xs text-slate-400">{{ tx.catatan or '-' }}</td>
+              <td class="py-3 pr-4">
+                <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium {{ 'bg-emerald-500/15 text-emerald-300' if tx.jenis == 'pemasukan' else 'bg-rose-500/15 text-rose-300' }}">
+                  {{ tx.jenis | capitalize }}
+                </span>
+              </td>
+              <td class="py-3 text-right text-xs font-semibold whitespace-nowrap {{ 'text-emerald-400' if tx.jenis == 'pemasukan' else 'text-rose-300' }}">
+                {{ '+' if tx.jenis == 'pemasukan' else '-' }}{{ tx.nominal | rupiah }}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="rounded-xl bg-slate-950/60 border border-slate-800/80 p-6 text-center text-xs text-slate-400">
+      Belum ada transaksi pada periode {{ target_month | month_id }}. Gunakan form di atas untuk mencatat transaksi pertama Anda!
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function filterQuickCategories() {
+    const jenis = document.getElementById('quickJenis').value;
+    const select = document.getElementById('quickKategori');
+    let firstMatch = null;
+    for (const opt of select.options) {
+      const match = opt.dataset.jenis === jenis;
+      opt.hidden = !match;
+      opt.disabled = !match;
+      if (match && !firstMatch) firstMatch = opt;
+    }
+    if (firstMatch) select.value = firstMatch.value;
+  }
+  filterQuickCategories();
+
+  const dailyTrend = {{ summary.daily_trend | tojson }};
+  const catBreakdown = {{ summary.category_breakdown | tojson }};
+  const monthlyBudget = {{ summary.monthly_budget | tojson }};
+
+  const formatRp = (val) => 'Rp ' + Math.round(Number(val || 0)).toLocaleString('id-ID');
+
+  const trendCtx = document.getElementById('trendChart').getContext('2d');
+  new Chart(trendCtx, {
+    type: 'line',
+    data: {
+      labels: dailyTrend.map(d => 'Tgl ' + d.day),
+      datasets: [
+        {
+          label: 'Realisasi Kumulatif',
+          data: dailyTrend.map(d => d.cumulative_actual),
+          borderColor: '#10b981',
+          backgroundColor: 'rgba(16, 185, 129, 0.12)',
+          fill: true,
+          tension: 0.3,
+          borderWidth: 2,
+        },
+        {
+          label: 'Proyeksi ML (Random Forest)',
+          data: dailyTrend.map(d => d.cumulative_projected),
+          borderColor: '#06b6d4',
+          borderDash: [5, 5],
+          tension: 0.3,
+          borderWidth: 2,
+          pointRadius: 0,
+        },
+        ...(monthlyBudget > 0 ? [{
+          label: 'Batas Anggaran',
+          data: dailyTrend.map(() => monthlyBudget),
+          borderColor: '#f43f5e',
+          borderDash: [3, 3],
+          borderWidth: 1.5,
+          pointRadius: 0,
+        }] : [])
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: '#cbd5e1', font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => `${ctx.dataset.label}: ${formatRp(ctx.parsed.y)}`
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { color: 'rgba(51,65,85,0.35)' } },
+        y: {
+          ticks: {
+            color: '#94a3b8',
+            callback: (val) => formatRp(val)
+          },
+          grid: { color: 'rgba(51,65,85,0.35)' }
+        }
+      }
+    }
+  });
+
+  const catCtx = document.getElementById('categoryChart').getContext('2d');
+  new Chart(catCtx, {
+    type: 'bar',
+    data: {
+      labels: catBreakdown.map(c => c.kategori),
+      datasets: [
+        {
+          label: 'Realisasi Saat Ini',
+          data: catBreakdown.map(c => c.actual_expense),
+          backgroundColor: 'rgba(16, 185, 129, 0.75)',
+          borderRadius: 6,
+        },
+        {
+          label: 'Prediksi Akhir Bulan ML',
+          data: catBreakdown.map(c => c.predicted_expense),
+          backgroundColor: 'rgba(6, 182, 212, 0.65)',
+          borderRadius: 6,
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: '#cbd5e1', font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => `${ctx.dataset.label}: ${formatRp(ctx.parsed.y)}`
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { color: '#94a3b8' }, grid: { display: false } },
+        y: {
+          ticks: {
+            color: '#94a3b8',
+            callback: (val) => formatRp(val)
+          },
+          grid: { color: 'rgba(51,65,85,0.35)' }
+        }
+      }
+    }
+  });
+</script>
+{% endblock %}
+

@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}Anggaran Bulanan &mdash; FinMind{% endblock %}
+
+{% block content %}
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-7">
+  <div>
+    <h1 class="text-2xl font-bold text-white tracking-tight">Anggaran &amp; Kontrol Risiko</h1>
+    <p class="text-sm text-slate-400 mt-0.5">
+      Atur batas anggaran bulanan dan pantau selisih riil vs proyeksi ML
+    </p>
+  </div>
+
+  <form method="GET" action="/mahasiswa/budgets" class="flex items-center gap-2.5">
+    <input
+      type="month"
+      name="target_month"
+      value="{{ target_month }}"
+      onchange="this.form.submit()"
+      class="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white"
+    />
+    <button type="submit" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-white border border-slate-700">
+      Pilih
+    </button>
+  </form>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+  <!-- Set Budget Form -->
+  <div class="fm-card rounded-2xl p-5">
+    <h2 class="text-base font-semibold text-white mb-1">Atur Batas Anggaran</h2>
+    <p class="text-xs text-slate-400 mb-4">
+      Simpan batas pengeluaran periode <span class="text-emerald-400">{{ target_month }}</span>
+    </p>
+
+    <form action="/mahasiswa/budgets" method="POST" class="space-y-4">
+      <input type="hidden" name="next_url" value="/mahasiswa/budgets" />
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Periode Bulan (YYYY-MM)</label>
+        <input
+          type="month"
+          name="periode_bulan"
+          required
+          value="{{ target_month }}"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Batas Anggaran Bulanan (Rp)</label>
+        <input
+          type="number"
+          name="monthly_budget"
+          min="0"
+          step="any"
+          required
+          value="{{ (current_budget.monthly_budget | float | int) if (current_budget.monthly_budget | float) > 0 else '' }}"
+          placeholder="Contoh: 2000000"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <button
+        type="submit"
+        class="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-semibold py-2.5 text-sm transition cursor-pointer"
+      >
+        Simpan &amp; Hitung Ulang Risiko
+      </button>
+    </form>
+  </div>
+
+  <!-- Active Period Budget Status -->
+  <div class="lg:col-span-2 fm-card rounded-2xl p-5">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-5">
+      <div>
+        <h2 class="text-base font-semibold text-white">Evaluasi Periode {{ target_month | month_id }}</h2>
+        <p class="text-xs text-slate-400">Kalkulasi sinkron: Sisa Anggaran Riil &amp; Proyeksi Akhir</p>
+      </div>
+      {% set risk = current_budget.risk_status %}
+      <span class="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider
+        {% if risk == 'overbudget' %}
+          bg-rose-500/20 text-rose-300 border border-rose-500/40
+        {% elif risk == 'warning' %}
+          bg-amber-500/20 text-amber-300 border border-amber-500/40
+        {% else %}
+          bg-emerald-500/20 text-emerald-300 border border-emerald-500/40
+        {% endif %}
+      ">
+        Status: {{ risk }}
+      </span>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-4">
+        <div class="text-xs text-slate-400">Batas Anggaran</div>
+        <div class="text-xl font-bold text-white mt-1">{{ current_budget.monthly_budget | rupiah }}</div>
+      </div>
+      <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-4">
+        <div class="text-xs text-slate-400">Realisasi Saat Ini</div>
+        <div class="text-xl font-bold text-amber-300 mt-1">{{ current_budget.current_expense | rupiah }}</div>
+      </div>
+      <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-4">
+        <div class="text-xs text-slate-400">Sisa Anggaran Riil (Anggaran - Realisasi)</div>
+        <div class="text-xl font-bold mt-1 {{ 'text-emerald-400' if (current_budget.real_remaining_budget | float) >= 0 else 'text-rose-400' }}">
+          {{ current_budget.real_remaining_budget | rupiah }}
+        </div>
+      </div>
+      <div class="rounded-xl bg-slate-950/70 border border-cyan-500/30 p-4">
+        <div class="text-xs text-cyan-300">Proyeksi Akhir (Anggaran - Prediksi ML)</div>
+        <div class="text-xl font-bold mt-1 {{ 'text-emerald-400' if (current_budget.projected_end_balance | float) >= 0 else 'text-rose-400' }}">
+          {{ current_budget.projected_end_balance | rupiah }}
+        </div>
+        <div class="text-[11px] text-slate-400 mt-1">
+          Prediksi ML: {{ current_budget.ml_predicted_expense | rupiah }}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- History Table -->
+<div class="fm-card rounded-2xl p-5">
+  <h2 class="text-base font-semibold text-white mb-4">Riwayat Anggaran &amp; Proyeksi Bulanan</h2>
+  {% if history_rows %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-sm">
+        <thead>
+          <tr class="border-b border-slate-800 text-xs text-slate-400">
+            <th class="py-2.5 pr-4 font-medium">Periode</th>
+            <th class="py-2.5 pr-4 text-right font-medium">Anggaran</th>
+            <th class="py-2.5 pr-4 text-right font-medium">Realisasi</th>
+            <th class="py-2.5 pr-4 text-right font-medium">Prediksi ML</th>
+            <th class="py-2.5 pr-4 text-right font-medium">Sisa Riil</th>
+            <th class="py-2.5 pr-4 text-right font-medium">Proyeksi Akhir</th>
+            <th class="py-2.5 text-center font-medium">Risiko</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/70">
+          {% for row in history_rows %}
+            <tr class="hover:bg-slate-800/30 transition">
+              <td class="py-3 pr-4 text-xs font-semibold text-white">
+                <a href="/mahasiswa/budgets?target_month={{ row.periode_bulan }}" class="hover:text-emerald-400">
+                  {{ row.periode_bulan }}
+                </a>
+              </td>
+              <td class="py-3 pr-4 text-right text-xs text-slate-200">{{ row.monthly_budget | rupiah }}</td>
+              <td class="py-3 pr-4 text-right text-xs text-slate-300">{{ row.current_expense | rupiah }}</td>
+              <td class="py-3 pr-4 text-right text-xs text-cyan-300">{{ row.ml_predicted_expense | rupiah }}</td>
+              <td class="py-3 pr-4 text-right text-xs font-medium {{ 'text-emerald-400' if (row.real_remaining_budget | float) >= 0 else 'text-rose-400' }}">
+                {{ row.real_remaining_budget | rupiah }}
+              </td>
+              <td class="py-3 pr-4 text-right text-xs font-medium {{ 'text-emerald-400' if (row.projected_end_balance | float) >= 0 else 'text-rose-400' }}">
+                {{ row.projected_end_balance | rupiah }}
+              </td>
+              <td class="py-3 text-center">
+                <span class="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase
+                  {% if row.risk_status == 'overbudget' %}
+                    bg-rose-500/20 text-rose-300
+                  {% elif row.risk_status == 'warning' %}
+                    bg-amber-500/20 text-amber-300
+                  {% else %}
+                    bg-emerald-500/20 text-emerald-300
+                  {% endif %}
+                ">
+                  {{ row.risk_status }}
+                </span>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="text-xs text-slate-400">Belum ada catatan anggaran bulanan.</div>
+  {% endif %}
+</div>
+{% endblock %}
+

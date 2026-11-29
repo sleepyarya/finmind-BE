@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login &mdash; {{ app_name or 'FinMind' }}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
+  <!-- Ambient dark gradient glow -->
+  <div class="pointer-events-none fixed inset-0 overflow-hidden">
+    <div class="absolute -top-40 -left-32 w-96 h-96 rounded-full bg-emerald-500/10 blur-3xl"></div>
+    <div class="absolute -bottom-40 -right-32 w-96 h-96 rounded-full bg-cyan-500/10 blur-3xl"></div>
+  </div>
+
+  <div class="w-full max-w-md relative z-10">
+    <!-- Brand -->
+    <div class="text-center mb-7">
+      <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 font-extrabold text-xl shadow-xl shadow-emerald-500/20 mb-4">
+        FM
+      </div>
+      <h1 class="text-2xl font-bold tracking-tight text-white">FinMind</h1>
+      <p class="text-sm text-slate-400 mt-1">
+        Manajemen Keuangan &amp; Prediksi Pengeluaran Berbasis ML
+      </p>
+    </div>
+
+    <!-- Single Login Card -->
+    <div class="fm-card rounded-2xl p-6 sm:p-8 shadow-2xl">
+      <h2 class="text-lg font-semibold text-white mb-1">Masuk ke Akun Anda</h2>
+      <p class="text-xs text-slate-400 mb-6">
+        Gunakan NIM (Mahasiswa) atau Username Admin untuk mengakses dashboard.
+      </p>
+
+      {% if error %}
+        <div class="mb-5 rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-sm text-rose-300">
+          {{ error }}
+        </div>
+      {% endif %}
+
+      <form action="/login" method="POST" class="space-y-4">
+        <div>
+          <label for="nim" class="block text-xs font-medium text-slate-300 mb-1.5">
+            NIM / Username
+          </label>
+          <input
+            id="nim"
+            name="nim"
+            type="text"
+            required
+            autocomplete="username"
+            value="{{ nim }}"
+            placeholder="Contoh: 244107020195"
+            class="w-full rounded-xl bg-slate-950/90 border border-slate-700/80 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition"
+          />
+        </div>
+
+        <div>
+          <label for="password" class="block text-xs font-medium text-slate-300 mb-1.5">
+            Password
+          </label>
+          <div class="relative">
+            <input
+              id="password"
+              name="password"
+              type="password"
+              required
+              autocomplete="current-password"
+              placeholder="Masukkan password"
+              class="w-full rounded-xl bg-slate-950/90 border border-slate-700/80 px-4 py-2.5 pr-16 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition"
+            />
+            <button
+              type="button"
+              onclick="togglePassword()"
+              id="togglePwdBtn"
+              class="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-200"
+            >
+              Lihat
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          class="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-semibold py-2.5 text-sm shadow-lg shadow-emerald-500/20 transition cursor-pointer"
+        >
+          Masuk
+        </button>
+      </form>
+
+      {% if app_debug %}
+        <div class="mt-6 pt-5 border-t border-slate-800/80">
+          <div class="text-[11px] font-medium uppercase tracking-wider text-slate-500 mb-2.5">
+            Akun Default Seeder (Dev Mode)
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onclick="fillDemo('244107020195', '244107020195')"
+              class="text-left rounded-xl bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 px-3 py-2 transition"
+            >
+              <div class="text-xs font-semibold text-emerald-400">Mahasiswa</div>
+              <div class="text-[11px] text-slate-400 truncate">244107020195</div>
+            </button>
+            <button
+              type="button"
+              onclick="fillDemo('admin', 'admin')"
+              class="text-left rounded-xl bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 px-3 py-2 transition"
+            >
+              <div class="text-xs font-semibold text-cyan-400">Admin</div>
+              <div class="text-[11px] text-slate-400 truncate">admin / admin</div>
+            </button>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <script>
+    function togglePassword() {
+      const input = document.getElementById('password');
+      const btn = document.getElementById('togglePwdBtn');
+      if (input.type === 'password') {
+        input.type = 'text';
+        btn.textContent = 'Tutup';
+      } else {
+        input.type = 'password';
+        btn.textContent = 'Lihat';
+      }
+    }
+
+    function fillDemo(nim, pwd) {
+      document.getElementById('nim').value = nim;
+      document.getElementById('password').value = pwd;
+    }
+  </script>
+</body>
+</html>
+

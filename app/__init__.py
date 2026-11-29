@@ -1,0 +1,2 @@
+"""FinMind Backend Application Package."""
+

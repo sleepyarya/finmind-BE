@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block title %}Kategori Keuangan &mdash; FinMind{% endblock %}
+
+{% block content %}
+<div class="mb-7">
+  <h1 class="text-2xl font-bold text-white tracking-tight">Kategori Transaksi</h1>
+  <p class="text-sm text-slate-400 mt-0.5">
+    {% if user.role == 'admin' %}
+      Kelola kategori global default yang digunakan seluruh mahasiswa
+    {% else %}
+      Kelola kategori pemasukan dan pengeluaran Anda (tambah, edit, atau hapus kategori)
+    {% endif %}
+  </p>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+  <!-- Create Category Form -->
+  <div class="fm-card rounded-2xl p-5 h-fit">
+    <h2 class="text-base font-semibold text-white mb-4">Tambah Kategori Baru</h2>
+    <form action="{{ current_path or '/categories' }}" method="POST" class="space-y-3.5">
+      <input type="hidden" name="next_url" value="{{ current_path or '/categories' }}" />
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Nama Kategori</label>
+        <input
+          type="text"
+          name="nama"
+          required
+          placeholder="Contoh: Kopi & Nongkrong"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Jenis</label>
+        <select
+          name="jenis"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        >
+          <option value="pengeluaran">Pengeluaran</option>
+          <option value="pemasukan">Pemasukan</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Warna Label</label>
+        <input
+          type="color"
+          name="warna"
+          value="#10b981"
+          class="w-full h-10 rounded-xl bg-slate-950 border border-slate-700 px-1.5 py-1 cursor-pointer"
+        />
+      </div>
+
+      <button
+        type="submit"
+        class="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 text-sm transition cursor-pointer"
+      >
+        Simpan Kategori
+      </button>
+    </form>
+  </div>
+
+  <!-- Category List -->
+  <div class="lg:col-span-2 fm-card rounded-2xl p-5">
+    <h2 class="text-base font-semibold text-white mb-4">Daftar Kategori ({{ categories | length }})</h2>
+    {% if categories %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {% for cat in categories %}
+          <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-3 h-3 rounded-full shrink-0" style="background-color: {{ cat.warna }}"></span>
+              <div class="min-w-0">
+                <div class="text-sm font-medium text-white truncate">{{ cat.nama }}</div>
+                <div class="flex items-center gap-2 mt-0.5">
+                  <span class="text-[11px] {{ 'text-emerald-400' if cat.jenis == 'pemasukan' else 'text-rose-300' }}">
+                    {{ cat.jenis | capitalize }}
+                  </span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+                    {{ 'Default Sistem' if cat.user_id is none else 'Kustom' }}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {% if cat.user_id is none or cat.user_id == user.id or user.role == 'admin' %}
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-id="{{ cat.id }}"
+                  data-nama="{{ cat.nama }}"
+                  data-jenis="{{ cat.jenis }}"
+                  data-warna="{{ cat.warna }}"
+                  onclick="openEditCategoryModal(this)"
+                  class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 text-[11px] border border-slate-700 hover:border-cyan-500/40 transition cursor-pointer"
+                >
+                  Edit
+                </button>
+                <form action="{{ (current_path or '/categories') }}/{{ cat.id }}/delete" method="POST" class="inline">
+                  <input type="hidden" name="next_url" value="{{ current_path or '/categories' }}" />
+                  <button
+                    type="submit"
+                    data-nama="{{ cat.nama }}"
+                    onclick="return confirm('Hapus kategori ' + this.dataset.nama + '?')"
+                    class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 text-[11px] border border-slate-700 hover:border-rose-500/40 transition cursor-pointer"
+                  >
+                    Hapus
+                  </button>
+                </form>
+              </div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-8 text-center text-xs text-slate-400">
+        Belum ada kategori. Tambahkan kategori baru menggunakan form di sebelah kiri.
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Edit Category Modal -->
+<div id="editCategoryModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="fm-card rounded-2xl p-6 w-full max-w-md shadow-2xl">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-base font-semibold text-white">Edit Kategori</h3>
+      <button type="button" onclick="closeEditCategoryModal()" class="text-xs text-slate-400 hover:text-white">Tutup</button>
+    </div>
+
+    <form id="editCategoryForm" method="POST" class="space-y-3.5">
+      <input type="hidden" name="next_url" value="{{ current_path or '/categories' }}" />
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Nama Kategori</label>
+        <input
+          type="text"
+          name="nama"
+          id="editCatNama"
+          required
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        />
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Jenis</label>
+        <select
+          name="jenis"
+          id="editCatJenis"
+          class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+        >
+          <option value="pengeluaran">Pengeluaran</option>
+          <option value="pemasukan">Pemasukan</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">Warna Label</label>
+        <input
+          type="color"
+          name="warna"
+          id="editCatWarna"
+          class="w-full h-10 rounded-xl bg-slate-950 border border-slate-700 px-1.5 py-1 cursor-pointer"
+        />
+      </div>
+
+      <div class="flex gap-2.5 pt-2">
+        <button
+          type="button"
+          onclick="closeEditCategoryModal()"
+          class="flex-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 text-sm"
+        >
+          Batal
+        </button>
+        <button
+          type="submit"
+          class="flex-1 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-semibold py-2.5 text-sm cursor-pointer"
+        >
+          Simpan Perubahan
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const categoryActionBase = "{{ current_path or '/categories' }}";
+
+  function openEditCategoryModal(btn) {
+    const d = btn.dataset;
+    document.getElementById('editCategoryForm').action = `${categoryActionBase}/${d.id}/update`;
+    document.getElementById('editCatNama').value = d.nama;
+    document.getElementById('editCatJenis').value = d.jenis;
+    document.getElementById('editCatWarna').value = d.warna || '#10b981';
+    document.getElementById('editCategoryModal').classList.remove('hidden');
+  }
+
+  function closeEditCategoryModal() {
+    document.getElementById('editCategoryModal').classList.add('hidden');
+  }
+</script>
+{% endblock %}
