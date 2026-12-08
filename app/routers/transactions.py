@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.ml.expense_forecaster import parse_month_bounds
 from app.models.budget_prediction import BudgetPrediction
 from app.models.category import Category
 from app.models.transaction import Transaction, TransactionType
@@ -28,6 +27,7 @@ from app.services.finance_sync import (
     validate_target_month,
 )
 from app.templating import templates
+from app.utils.month import parse_month_bounds
 
 router = APIRouter(tags=["Transactions"])
 
@@ -229,7 +229,7 @@ def web_create_transaction(
     db.add(tx)
     db.commit()
 
-    sync_budget_and_prediction(db=db, user_id=user.id, target_month=tx_month)
+    sync_budget_and_prediction(db=db, user_id=user.id, target_month=tx_month, include_prediction=False)
 
     qs = urlencode(
         {
@@ -288,9 +288,9 @@ def web_update_transaction(
     tx.catatan = catatan.strip()
     db.commit()
 
-    sync_budget_and_prediction(db=db, user_id=user.id, target_month=old_month)
+    sync_budget_and_prediction(db=db, user_id=user.id, target_month=old_month, include_prediction=False)
     if new_month != old_month:
-        sync_budget_and_prediction(db=db, user_id=user.id, target_month=new_month)
+        sync_budget_and_prediction(db=db, user_id=user.id, target_month=new_month, include_prediction=False)
 
     qs = urlencode(
         {
@@ -322,7 +322,7 @@ def web_delete_transaction(
     db.delete(tx)
     db.commit()
 
-    sync_budget_and_prediction(db=db, user_id=user.id, target_month=tx_month)
+    sync_budget_and_prediction(db=db, user_id=user.id, target_month=tx_month, include_prediction=False)
 
     qs = urlencode(
         {
@@ -398,7 +398,10 @@ def api_create_transaction(
     db.refresh(tx)
 
     sync_budget_and_prediction(
-        db=db, user_id=current_user.id, target_month=tx.tanggal.strftime("%Y-%m")
+        db=db,
+        user_id=current_user.id,
+        target_month=tx.tanggal.strftime("%Y-%m"),
+        include_prediction=False,
     )
     return TransactionOut.model_validate(tx)
 
@@ -465,9 +468,9 @@ def api_update_transaction(
     db.refresh(tx)
 
     new_month = tx.tanggal.strftime("%Y-%m")
-    sync_budget_and_prediction(db=db, user_id=current_user.id, target_month=old_month)
+    sync_budget_and_prediction(db=db, user_id=current_user.id, target_month=old_month, include_prediction=False)
     if new_month != old_month:
-        sync_budget_and_prediction(db=db, user_id=current_user.id, target_month=new_month)
+        sync_budget_and_prediction(db=db, user_id=current_user.id, target_month=new_month, include_prediction=False)
 
     return TransactionOut.model_validate(tx)
 
@@ -492,6 +495,6 @@ def api_delete_transaction(
     db.delete(tx)
     db.commit()
 
-    sync_budget_and_prediction(db=db, user_id=current_user.id, target_month=tx_month)
+    sync_budget_and_prediction(db=db, user_id=current_user.id, target_month=tx_month, include_prediction=False)
     return {"message": "Transaksi berhasil dihapus.", "id": transaction_id}
 

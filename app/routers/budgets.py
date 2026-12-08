@@ -95,6 +95,7 @@ def web_upsert_budget(
         user_id=user.id,
         target_month=clean_month,
         monthly_budget_override=monthly_budget,
+        include_prediction=False,
     )
 
     qs = urlencode(

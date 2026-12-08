@@ -22,3 +22,7 @@ __pycache__/
 .DS_Store
 *.log
 
+tests/last_run.log
+
+# Backup database (dump lokal, tidak pernah di-commit)
+backups/

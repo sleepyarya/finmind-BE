@@ -9,7 +9,6 @@ from app.schemas.dashboard import (
 )
 from app.schemas.ml_prediction import (
     CategoryPredictionItem,
-    ClusterAnalysis,
     MLPredictionResponse,
     MLPredictRequest,
 )
@@ -35,7 +34,6 @@ __all__ = [
     "BudgetPredictionOut",
     "MLPredictRequest",
     "CategoryPredictionItem",
-    "ClusterAnalysis",
     "MLPredictionResponse",
     "DailyTrendPoint",
     "DashboardSummaryResponse",

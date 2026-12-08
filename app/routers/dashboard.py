@@ -9,8 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.ml.expense_forecaster import parse_month_bounds
-from app.models.budget_prediction import BudgetPrediction
+from app.models.budget_prediction import BudgetPrediction, PredictionState
 from app.models.category import Category
 from app.models.transaction import Transaction, TransactionType
 from app.models.user import User, UserRole
@@ -30,11 +29,13 @@ from app.security import (
 from app.services.finance_sync import (
     MONTH_REGEX,
     build_dashboard_summary,
+    compute_real_risk_status,
     compute_risk_status,
     get_default_month,
     validate_target_month,
 )
 from app.templating import templates
+from app.utils.month import parse_month_bounds
 
 router = APIRouter(tags=["Dashboard"])
 
@@ -43,6 +44,35 @@ def _safe_month_param(target_month: Optional[str]) -> str:
     if target_month and MONTH_REGEX.match(target_month.strip()):
         return target_month.strip()
     return get_default_month()
+
+
+def _count_prediction_states(rows: list[StudentRiskRow]) -> dict[str, int]:
+    """Distribusi kesegaran snapshot prediksi (``never`` / ``fresh`` / ``stale``).
+
+    Dipisahkan dari ``risk_counts`` supaya dua pertanyaan berbeda tidak
+    tercampur: "seberapa berisiko mahasiswa ini **sekarang**" (``risk_counts``)
+    dan "apakah angka prediksinya masih bisa dipercaya"
+    (``prediction_state_counts``).
+    """
+    counts = {"never": 0, "fresh": 0, "stale": 0}
+    for row in rows:
+        state = row.prediction_state or PredictionState.NEVER.value
+        counts[state] = counts.get(state, 0) + 1
+    return counts
+
+
+def _has_risk_basis(row: StudentRiskRow) -> bool:
+    """True bila risiko aktual mahasiswa **dapat** dihitung dari data nyata.
+
+    Dasar perhitungannya adalah anggaran bulanan: tanpa anggaran tidak ada
+    pembanding, sehingga mahasiswa tidak boleh dimasukkan ke ``safe`` (yang
+    berarti "dinilai aman") maupun ``warning``. Mereka masuk ``unrated``.
+
+    Realisasi **tidak** boleh menjadi dasar pengganti: belanja tanpa anggaran
+    bukan "aman", dan belanja nol tanpa anggaran juga bukan "aman" — keduanya
+    hanya tidak dapat dinilai.
+    """
+    return round(float(row.monthly_budget or 0), 2) > 0
 
 
 def _build_admin_overview(db: Session, target_month: str) -> AdminDashboardSummaryResponse:
@@ -91,37 +121,101 @@ def _build_admin_overview(db: Session, target_month: str) -> AdminDashboardSumma
         .all()
     }
 
-    risk_counts = {"safe": 0, "warning": 0, "overbudget": 0}
+    risk_counts = {
+        "safe": 0,
+        "warning": 0,
+        "overbudget": 0,
+        #: Mahasiswa yang tidak punya dasar perhitungan risiko (anggaran 0).
+        #: Bukan ``safe``: "tidak dapat dinilai" berbeda dari "dinilai aman".
+        "unrated": 0,
+    }
     student_monitor: list[StudentRiskRow] = []
+    total_budget_month = 0.0
+    total_expense_month = 0.0
 
     for mhs in mahasiswa_users:
         bp = budgets_by_user.get(mhs.id)
         actual_exp = round(expense_by_user.get(mhs.id, 0.0), 2)
-        budget_amt = round(float(bp.monthly_budget), 2) if bp else 0.0
-        pred_exp = (
-            round(max(actual_exp, float(bp.ml_predicted_expense)), 2)
-            if bp
-            else actual_exp
-        )
-        real_rem = round(budget_amt - actual_exp, 2)
-        proj_bal = round(budget_amt - pred_exp, 2)
-        risk = compute_risk_status(budget_amt, actual_exp, pred_exp)
-        risk_counts[risk] = risk_counts.get(risk, 0) + 1
 
-        student_monitor.append(
-            StudentRiskRow(
-                user_id=mhs.id,
-                nim=mhs.nim,
-                nama=mhs.nama,
-                monthly_budget=budget_amt,
-                current_expense=actual_exp,
-                ml_predicted_expense=pred_exp,
-                real_remaining_budget=real_rem,
-                projected_end_balance=proj_bal,
-                risk_status=risk,
-                spending_cluster=bp.spending_cluster if bp else "Belum Dianalisis",
-            )
+        # Anggaran & snapshot prediksi dibaca **apa adanya** dari baris tersimpan.
+        # Sebelumnya prediksi di sini ditimpa ``max(realisasi, prediksi)`` sehingga
+        # angka ML yang lebih kecil dari realisasi hilang dan dashboard admin
+        # menampilkan sesuatu yang bukan keluaran model.
+        budget_amt = round(float(bp.monthly_budget), 2) if bp else 0.0
+        pred_exp = round(float(bp.ml_predicted_expense), 2) if bp else 0.0
+        # ``projected_end_balance`` adalah kolom snapshot: nilainya dihitung saat
+        # prediksi dibuat, memakai anggaran saat itu. Menghitung ulang di sini
+        # dengan anggaran terbaru akan mencampur dua basis yang berbeda.
+        proj_bal = round(float(bp.projected_end_balance), 2) if bp else 0.0
+        real_rem = round(budget_amt - actual_exp, 2)
+
+        # Dua risiko dengan basis berbeda dan sengaja tidak saling menimpa:
+        # ``predicted_risk_status`` dari snapshot prediksi (bisa basi),
+        # ``real_risk_status`` selalu dari realisasi terbaru.
+        predicted_risk = compute_risk_status(
+            monthly_budget=budget_amt,
+            current_expense=actual_exp,
+            ml_predicted_expense=pred_exp,
+            projected_expense=pred_exp,
         )
+        real_risk = compute_real_risk_status(
+            monthly_budget=budget_amt,
+            current_expense=actual_exp,
+        )
+
+        total_budget_month += budget_amt
+        total_expense_month += actual_exp
+
+        monitor_row = StudentRiskRow(
+            user_id=mhs.id,
+            nim=mhs.nim,
+            nama=mhs.nama,
+            monthly_budget=budget_amt,
+            current_expense=actual_exp,
+            ml_predicted_expense=pred_exp,
+            real_remaining_budget=real_rem,
+            projected_end_balance=proj_bal,
+            risk_status=predicted_risk,
+            # State & basis snapshot. Baris tanpa BudgetPrediction belum
+            # pernah punya snapshot, jadi ``never``.
+            prediction_state=bp.prediction_state if bp else "never",
+            prediction_basis_expense=(
+                round(float(bp.prediction_basis_expense), 2)
+                if bp and bp.prediction_basis_expense is not None
+                else None
+            ),
+            prediction_basis_budget=(
+                round(float(bp.prediction_basis_budget), 2)
+                if bp and bp.prediction_basis_budget is not None
+                else None
+            ),
+            prediction_synced_at=(
+                bp.prediction_synced_at.isoformat()
+                if bp and bp.prediction_synced_at
+                else None
+            ),
+            # ``risk_status`` di atas diturunkan dari snapshot prediksi,
+            # jadi nama eksplisitnya adalah ``predicted_risk_status``.
+            predicted_risk_status=predicted_risk,
+            real_risk_status=real_risk,
+        )
+        student_monitor.append(monitor_row)
+
+        # ``risk_counts`` = risiko **aktual** mahasiswa, bukan campuran dengan
+        # estimasi ML. Estimasi yang basi atau belum ada tidak boleh membuat
+        # mahasiswa terlihat lebih aman/berisiko daripada kenyataannya, dan
+        # ``prediction_state`` tidak boleh menentukan bucket risiko.
+        #
+        # Mahasiswa tanpa anggaran tidak dimasukkan ke ``safe``: tidak punya
+        # dasar pembanding berarti **tidak dapat dinilai**, bukan aman.
+        if _has_risk_basis(monitor_row):
+            bucket = monitor_row.real_risk_status or "unrated"
+        else:
+            bucket = "unrated"
+        risk_counts[bucket] = risk_counts.get(bucket, 0) + 1
+
+    total_budget_month = round(total_budget_month, 2)
+    total_expense_month = round(total_expense_month, 2)
 
     return AdminDashboardSummaryResponse(
         target_month=target_month,
@@ -130,7 +224,13 @@ def _build_admin_overview(db: Session, target_month: str) -> AdminDashboardSumma
         total_admin=total_admin,
         total_transactions_month=int(tx_count_month),
         total_volume_month=round(tx_volume_month, 2),
+        total_budget_month=total_budget_month,
+        total_expense_month=total_expense_month,
+        total_real_remaining_month=round(
+            total_budget_month - total_expense_month, 2
+        ),
         risk_counts=risk_counts,
+        prediction_state_counts=_count_prediction_states(student_monitor),
         student_monitor=student_monitor,
     )
 
@@ -171,6 +271,9 @@ def mahasiswa_dashboard_page(
             "summary": summary,
             "categories": categories,
             "today_iso": default_tx_date,
+            # Template memakai ini untuk tidak menampilkan tombol "Perbarui
+            # Prediksi" yang pasti gagal saat layanan ML dimatikan.
+            "ml_enabled": settings.ML_SERVICE_ENABLED,
             "flash_msg": msg,
             "flash_err": err,
         },

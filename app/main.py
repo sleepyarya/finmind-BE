@@ -18,6 +18,7 @@ from app.routers import (
 )
 from app.security import WebAuthRedirect
 from app.seeder import seed_initial_data
+from app.services import ml_client
 
 logger = logging.getLogger("finmind")
 
@@ -41,7 +42,7 @@ app = FastAPI(
     title=f"{settings.APP_NAME} API",
     description=(
         "Aplikasi Manajemen Keuangan Mahasiswa berbasis FastAPI, Supabase PostgreSQL, "
-        "dan Machine Learning (Random Forest & K-Means)."
+        "dan layanan prediksi FinMind-ML (Random Forest Regressor, horizon 7 hari)."
     ),
     version="1.0.0",
     debug=settings.APP_DEBUG,
@@ -72,5 +73,49 @@ def health_check():
         "status": "ok",
         "app": settings.APP_NAME,
         "env": settings.APP_ENV,
+    }
+
+
+@app.get("/api/health/ml", tags=["System"])
+def ml_health_check():
+    """Status layanan prediksi FinMind-ML.
+
+    Dipakai untuk membedakan tiga penyebab prediksi kosong: integrasi belum
+    diaktifkan, layanan tidak dapat dihubungi, atau artefak model tidak termuat.
+    Tidak pernah membalas 5xx: ketidaktersediaan ML bukan kegagalan Backend.
+    """
+    if settings.ml_service_points_at_self:
+        return {
+            "enabled": settings.ML_SERVICE_ENABLED,
+            "ready": False,
+            "status": "misconfigured",
+            "base_url": settings.ml_service_base_url,
+            "detail": (
+                "ML_SERVICE_BASE_URL menunjuk ke port Backend sendiri. "
+                "Jalankan FinMind-ML pada port terpisah (default 8001)."
+            ),
+        }
+
+    if not settings.ML_SERVICE_ENABLED:
+        return {
+            "enabled": False,
+            "ready": False,
+            "status": "disabled",
+            "base_url": settings.ml_service_base_url,
+        }
+
+    result = ml_client.health()
+    return {
+        "enabled": True,
+        "ready": result.ready,
+        "status": result.status,
+        "base_url": settings.ml_service_base_url,
+        "schema_version": result.schema_version,
+        "model_name": result.model_name,
+        "model_status": result.model_status,
+        "tolerance_nominal": result.tolerance_nominal,
+        "ml_beats_baseline": result.ml_beats_baseline,
+        "usage_warning": result.usage_warning,
+        "error": result.error,
     }
 

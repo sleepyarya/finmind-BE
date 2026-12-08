@@ -33,8 +33,168 @@
   </form>
 </div>
 
-<!-- Risk Status Banner -->
-{% set risk = summary.risk_status %}
+<!-- Prediction Freshness Banner -->
+{# ``prediction_state`` adalah fakta tersimpan dari database, bukan tebakan dari
+   perbandingan nominal. Template wajib memperlakukannya sebagai sumber utama:
+   angka prediksi hanya boleh disebut "terbaru" ketika state == 'fresh'. #}
+{% set state = summary.prediction_state or 'never' %}
+{% set real_risk = summary.real_risk_status or summary.risk_status %}
+{% set pred_risk = summary.predicted_risk_status or summary.risk_status %}
+
+{% if state == 'fresh' %}
+<div class="mb-4 rounded-2xl p-4 border bg-emerald-500/10 border-emerald-500/30">
+  <div class="flex items-start sm:items-center gap-3">
+    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0">
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+      Prediksi Terbaru
+    </span>
+    <div class="text-xs text-slate-300/90">
+      Prediksi dibuat dari data terkini.
+      <span class="text-slate-400">Diperbarui:</span>
+      <span class="font-medium text-emerald-200">{{ summary.prediction_synced_at | datetime_id }}</span>
+      &middot; Prediksi &amp; risiko prediksi di bawah dapat diperlakukan sebagai informasi terkini.
+    </div>
+  </div>
+</div>
+{% elif state == 'stale' %}
+<div class="mb-4 rounded-2xl p-4 border bg-amber-500/10 border-amber-500/30">
+  <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+    <div class="flex items-start gap-3">
+      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+        Prediksi Belum Diperbarui
+      </span>
+      <div class="text-xs text-slate-300/90 leading-relaxed">
+        Data transaksi atau anggaran berubah setelah prediksi dibuat, sehingga
+        <span class="font-semibold text-amber-200">angka prediksi di bawah sudah basi</span>.
+        Angka tersebut dipertahankan sebagai snapshot, bukan sebagai hasil terbaru.
+        <div class="mt-1 text-slate-400">
+          Prediksi terakhir:
+          <span class="font-medium text-amber-200">{{ summary.prediction_synced_at | datetime_id }}</span>
+          {% if summary.prediction_basis_expense is not none %}
+            &middot; Basis realisasi saat itu:
+            <span class="font-medium text-slate-300">{{ summary.prediction_basis_expense | rupiah }}</span>
+          {% endif %}
+          {% if summary.prediction_basis_budget is not none %}
+            &middot; Basis anggaran:
+            <span class="font-medium text-slate-300">{{ summary.prediction_basis_budget | rupiah }}</span>
+          {% endif %}
+        </div>
+        <div class="mt-1.5 text-slate-200">
+          Gunakan <span class="font-semibold">Risiko Realisasi</span> sebagai informasi utama.
+        </div>
+      </div>
+    </div>
+    {% if ml_enabled %}
+    <form method="POST" action="/mahasiswa/predictions/run" class="shrink-0">
+      <input type="hidden" name="target_month" value="{{ target_month }}" />
+      <button type="submit" class="w-full sm:w-auto px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold transition">
+        Perbarui Prediksi
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="mb-4 rounded-2xl p-4 border bg-slate-500/10 border-slate-600/40">
+  <div class="flex items-start sm:items-center gap-3">
+    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-slate-600/30 text-slate-300 border border-slate-500/40 shrink-0">
+      <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+      Belum Ada Prediksi
+    </span>
+    <div class="text-xs text-slate-300/90">
+      Belum pernah ada prediksi ML yang tersimpan untuk periode ini, sehingga
+      dashboard tidak menampilkan angka prediksi apa pun. Anggaran, realisasi, dan
+      sisa anggaran di bawah tetap merupakan data aktual.
+      {% if not ml_enabled %}
+        <span class="text-amber-300/90">Layanan ML sedang nonaktif.</span>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Dual Risk: Realisasi (utama) vs Proyeksi (snapshot prediksi) -->
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+  <!-- Risiko Realisasi: selalu dari data terbaru -->
+  <div class="fm-card rounded-2xl p-4 border
+    {% if real_risk == 'overbudget' %}border-rose-500/40
+    {% elif real_risk == 'warning' %}border-amber-500/40
+    {% else %}border-emerald-500/40{% endif %}">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">Risiko Realisasi</span>
+      <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">dari data terbaru</span>
+    </div>
+    <div class="flex items-center gap-2 mt-2 flex-wrap">
+      <span class="inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wide
+        {% if real_risk == 'overbudget' %}bg-rose-500/20 text-rose-300 border border-rose-500/40
+        {% elif real_risk == 'warning' %}bg-amber-500/20 text-amber-300 border border-amber-500/40
+        {% else %}bg-emerald-500/20 text-emerald-300 border border-emerald-500/40{% endif %}">
+        {{ real_risk }}
+      </span>
+      <span class="text-xs text-slate-400">Realisasi {{ summary.actual_utilization_pct }}% dari anggaran</span>
+    </div>
+    <div class="text-xs text-slate-400 mt-2">
+      {% if summary.monthly_budget <= 0 %}
+        Belum ada anggaran periode ini; pengeluaran
+        <span class="text-slate-200 font-medium">{{ summary.current_expense | rupiah }}</span>
+        tetap tercatat.
+      {% elif real_risk == 'overbudget' %}
+        Realisasi sudah melampaui anggaran bulan ini.
+      {% elif real_risk == 'warning' %}
+        Realisasi telah mencapai &ge;80% dari anggaran bulanan.
+      {% else %}
+        Realisasi masih terkendali di bawah anggaran.
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Risiko Proyeksi: dari snapshot prediksi, bisa basi -->
+  <div class="fm-card rounded-2xl p-4 border border-cyan-500/30">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-semibold uppercase tracking-wider text-cyan-300">Risiko Proyeksi</span>
+      <span class="text-[11px] px-2 py-0.5 rounded-full
+        {% if state == 'fresh' %}bg-emerald-500/15 text-emerald-300
+        {% elif state == 'stale' %}bg-amber-500/15 text-amber-300
+        {% else %}bg-slate-700/60 text-slate-300{% endif %}">
+        {% if state == 'fresh' %}snapshot terbaru
+        {% elif state == 'stale' %}snapshot basi
+        {% else %}belum ada prediksi{% endif %}
+      </span>
+    </div>
+    {% if state == 'never' %}
+      <div class="text-sm font-semibold text-slate-400 mt-2">Belum ada prediksi</div>
+      <div class="text-xs text-slate-500 mt-2">
+        Risiko proyeksi tidak dapat dihitung karena belum ada snapshot prediksi ML.
+        Ini bukan berarti kondisi keuangan aman &mdash; lihat Risiko Realisasi.
+      </div>
+    {% else %}
+      <div class="flex items-center gap-2 mt-2 flex-wrap">
+        <span class="inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wide
+          {% if pred_risk == 'overbudget' %}bg-rose-500/20 text-rose-300 border border-rose-500/40
+          {% elif pred_risk == 'warning' %}bg-amber-500/20 text-amber-300 border border-amber-500/40
+          {% else %}bg-emerald-500/20 text-emerald-300 border border-emerald-500/40{% endif %}
+          {% if state == 'stale' %}opacity-70{% endif %}">
+          {{ pred_risk }}
+        </span>
+        {% if state == 'stale' %}
+          <span class="text-[11px] font-semibold text-amber-300">angka basi</span>
+        {% endif %}
+      </div>
+      <div class="text-xs text-slate-400 mt-2">
+        Berdasarkan estimasi akhir bulan
+        <span class="font-medium {{ 'text-amber-200' if state == 'stale' else 'text-cyan-200' }}">
+          {{ summary.ml_predicted_expense | rupiah }}
+        </span>
+        (prediksi {{ summary.prediction_horizon_days }} hari, snapshot
+        {{ summary.prediction_synced_at | datetime_id }}).
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Risk Status Banner: memakai risiko REALISASI sebagai informasi utama -->
+{% set risk = real_risk %}
 <div class="mb-6 rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4
   {% if risk == 'overbudget' %}
     bg-rose-500/10 border-rose-500/30
@@ -61,17 +221,24 @@
         {% if summary.monthly_budget <= 0 %}
           Batas anggaran untuk {{ target_month | month_id }} belum diatur
         {% elif risk == 'overbudget' %}
-          Peringatan Overbudget: Proyeksi atau realisasi melampaui batas anggaran!
+          Peringatan Overbudget: realisasi melampaui batas anggaran!
         {% elif risk == 'warning' %}
-          Waspada Anggaran: Penggunaan telah mencapai &ge;80% dari batas bulanan
+          Waspada Anggaran: penggunaan telah mencapai &ge;80% dari batas bulanan
         {% else %}
-          Kondisi Keuangan Aman: Realisasi &amp; proyeksi ML terkendali di bawah anggaran
+          Kondisi Keuangan Aman: realisasi terkendali di bawah anggaran
         {% endif %}
       </div>
       <div class="text-xs text-slate-300/80 mt-0.5">
-        Klaster K-Means: <span class="font-medium text-cyan-300">{{ summary.spending_cluster }}</span>
-        &middot; Mode ML: <span class="text-slate-300">{{ summary.ml_mode }}</span>
-        (Confidence {{ (summary.ml_confidence * 100) | round(0) | int }}%)
+        Mode ML: <span class="text-slate-300">{{ summary.ml_mode }}</span>
+        {% if not ml_enabled %}
+          <span class="text-amber-300/90">(layanan ML nonaktif &mdash; prediksi tidak diperbarui)</span>
+        {% endif %}
+        &middot; Proyeksi 7 hari:
+        {% if summary.projected_7d_expense is not none %}
+          <span class="font-medium text-cyan-300">{{ summary.projected_7d_expense | rupiah }}</span>
+        {% else %}
+          <span class="font-medium text-slate-400">Belum tersedia</span>
+        {% endif %}
       </div>
     </div>
   </div>
@@ -142,15 +309,37 @@
   <!-- Card 4: Prediksi ML & Proyeksi Akhir -->
   <div class="fm-card fm-glow-cyan rounded-2xl p-5 border-cyan-500/30">
     <div class="flex items-center justify-between">
-      <span class="text-xs font-medium text-cyan-300">Prediksi Pengeluaran ML</span>
+      <span class="text-xs font-medium text-cyan-300">Proyeksi {{ summary.prediction_horizon_days }} Hari</span>
       <span class="text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300">
         {{ summary.projected_utilization_pct }}%
       </span>
     </div>
     <div class="text-2xl font-bold text-cyan-300 mt-2">
-      {{ summary.ml_predicted_expense | rupiah }}
+      {% if summary.projected_7d_expense is not none %}
+        {{ summary.projected_7d_expense | rupiah }}
+      {% else %}
+        <span class="text-slate-500 text-base">Belum tersedia</span>
+      {% endif %}
     </div>
+    {# Rentang wajib tampil bersama titik estimasi: proyeksi tanpa batas
+       bawah/atas akan terbaca sebagai angka pasti, padahal ini estimasi. #}
     <div class="text-xs text-slate-400 mt-2">
+      {% if summary.lower_bound is not none and summary.upper_bound is not none %}
+        Rentang:
+        <span class="font-medium text-cyan-200">
+          {{ summary.lower_bound | rupiah }} &ndash; {{ summary.upper_bound | rupiah }}
+        </span>
+      {% elif summary.projected_7d_expense is not none %}
+        <span class="text-slate-500">Rentang estimasi tidak tersedia</span>
+      {% else %}
+        Menunggu riwayat transaksi yang cukup
+      {% endif %}
+    </div>
+    <div class="text-xs text-slate-400 mt-1">
+      Estimasi akhir bulan:
+      <span class="font-semibold text-cyan-200">{{ summary.ml_predicted_expense | rupiah }}</span>
+    </div>
+    <div class="text-xs text-slate-400 mt-1">
       Proyeksi Akhir:
       <span class="font-semibold {{ 'text-emerald-300' if summary.projected_end_balance >= 0 else 'text-rose-400' }}">
         {{ summary.projected_end_balance | rupiah }}
@@ -166,7 +355,7 @@
     <div class="flex items-center justify-between mb-4">
       <div>
         <h2 class="text-base font-semibold text-white">Kurva Pengeluaran &amp; Proyeksi ML</h2>
-        <p class="text-xs text-slate-400">Perbandingan kumulatif realisasi vs prediksi Random Forest</p>
+        <p class="text-xs text-slate-400">Perbandingan kumulatif realisasi vs proyeksi FinMind-ML</p>
       </div>
       <a href="/mahasiswa/predictions?target_month={{ target_month }}" class="text-xs text-cyan-400 hover:text-cyan-300 font-medium">
         Detail ML &rarr;
@@ -177,36 +366,41 @@
     </div>
   </div>
 
-  <!-- K-Means Behavioral Cluster & Quick Actions -->
+  <!-- Status model ML & peringatan artefak -->
   <div class="space-y-6">
     <div class="fm-card rounded-2xl p-5">
       <div class="flex items-center justify-between mb-3">
-        <span class="text-xs font-semibold uppercase tracking-wider text-cyan-400">K-Means Behavior</span>
-        <span class="text-xs px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-          Cluster {{ summary.cluster_analysis.cluster_id + 1 }}/3
+        <span class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Status Model ML</span>
+        <span class="text-xs px-2.5 py-0.5 rounded-full border
+          {{ 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' if summary.model_status == 'OK' else 'bg-amber-500/15 text-amber-300 border-amber-500/30' }}">
+          {{ summary.model_status }}
         </span>
       </div>
-      <h3 class="text-lg font-bold text-white">{{ summary.cluster_analysis.cluster_label }}</h3>
+      <h3 class="text-lg font-bold text-white">{{ summary.model_name or 'FinMind-ML' }}</h3>
       <p class="text-xs text-slate-300/90 mt-2 leading-relaxed">
-        {{ summary.cluster_analysis.description }}
+        Proyeksi {{ summary.prediction_horizon_days }} hari ke depan dari layanan FinMind-ML,
+        diskalakan ke akhir bulan sebelum dibandingkan dengan anggaran.
       </p>
       <div class="mt-4 pt-3 border-t border-slate-800 space-y-2 text-xs">
         <div class="flex justify-between">
-          <span class="text-slate-400">Pengeluaran Akhir Pekan</span>
-          <span class="text-white font-medium">{{ (summary.cluster_analysis.weekend_spend_ratio * 100) | round(1) }}%</span>
+          <span class="text-slate-400">Riwayat terkirim</span>
+          <span class="text-white font-medium">{{ summary.history_days }} hari</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-slate-400">Rasio Gaya Hidup / Diskresioner</span>
-          <span class="text-white font-medium">{{ (summary.cluster_analysis.discretionary_ratio * 100) | round(1) }}%</span>
+          <span class="text-slate-400">Batas data (as_of)</span>
+          <span class="text-white font-medium">{{ summary.prediction_as_of or '-' }}</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-slate-400">Frekuensi Transaksi</span>
-          <span class="text-white font-medium">{{ summary.cluster_analysis.tx_frequency_per_week }}x / minggu</span>
+          <span class="text-slate-400">Realisasi bulan ini</span>
+          <span class="text-white font-medium">{{ summary.current_expense | rupiah }}</span>
         </div>
       </div>
-      <div class="mt-4 rounded-xl bg-slate-950/70 border border-slate-800 p-3 text-xs text-emerald-300/90">
-        {{ summary.cluster_analysis.recommendation }}
-      </div>
+      {% if summary.usage_warning %}
+        <div class="mt-4 rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200 leading-relaxed">
+          <div class="font-semibold text-amber-300 mb-1">Peringatan model:</div>
+          {{ summary.usage_warning }}
+        </div>
+      {% endif %}
     </div>
   </div>
 </div>
@@ -376,6 +570,14 @@
   const dailyTrend = {{ summary.daily_trend | tojson }};
   const catBreakdown = {{ summary.category_breakdown | tojson }};
   const monthlyBudget = {{ summary.monthly_budget | tojson }};
+  const mlPredicted = {{ (summary.ml_predicted_expense or 0) | tojson }};
+  const predictionState = {{ (summary.prediction_state or 'never') | tojson }};
+  // FinMind-ML hanya menerbitkan total 7 hari, bukan kurva harian. Deret
+  // ``cumulative_projected`` identik dengan realisasi (rata-rata linear), jadi
+  // menggunakannya sebagai "proyeksi ML" akan menampilkan garis model yang
+  // sebenarnya tidak pernah diterbitkan. Yang ditampilkan adalah estimasi akhir
+  // bulan tersimpan sebagai garis datar berlabel jelas.
+  const showEstimate = predictionState !== 'never' && mlPredicted > 0;
 
   const formatRp = (val) => 'Rp ' + Math.round(Number(val || 0)).toLocaleString('id-ID');
 
@@ -394,15 +596,17 @@
           tension: 0.3,
           borderWidth: 2,
         },
-        {
-          label: 'Proyeksi ML (Random Forest)',
-          data: dailyTrend.map(d => d.cumulative_projected),
+        ...(showEstimate ? [{
+          label: 'Estimasi Akhir Bulan (snapshot)',
+          data: dailyTrend.map(() => mlPredicted),
           borderColor: '#06b6d4',
-          borderDash: [5, 5],
-          tension: 0.3,
+          backgroundColor: 'rgba(6, 182, 212, 0.10)',
+          borderDash: [6, 4],
+          tension: 0,
           borderWidth: 2,
           pointRadius: 0,
-        },
+          fill: false,
+        }] : []),
         ...(monthlyBudget > 0 ? [{
           label: 'Batas Anggaran',
           data: dailyTrend.map(() => monthlyBudget),
@@ -450,7 +654,7 @@
           borderRadius: 6,
         },
         {
-          label: 'Prediksi Akhir Bulan ML',
+          label: 'Estimasi Akhir Bulan (turunan)',
           data: catBreakdown.map(c => c.predicted_expense),
           backgroundColor: 'rgba(6, 182, 212, 0.65)',
           borderRadius: 6,

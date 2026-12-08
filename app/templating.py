@@ -70,7 +70,28 @@ def format_month_id(ym: str | None) -> str:
     return f"{MONTH_NAMES_ID.get(month, month)} {year}"
 
 
+def format_datetime_id(value: datetime | str | None) -> str:
+    """Format an ISO timestamp as 'DD MMM YYYY HH:MM' in Indonesian.
+
+    Dipakai untuk menampilkan ``prediction_synced_at``: pengguna perlu tahu
+    *kapan* snapshot prediksi dibuat, bukan hanya tanggalnya. Nilai ``None``
+    menjadi ``-`` agar template tidak pernah mencetak ``None``.
+    """
+    if value is None:
+        return "-"
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return value
+    return (
+        f"{value.day:02d} {SHORT_MONTH_NAMES_ID.get(value.month, value.month)} "
+        f"{value.year} {value.hour:02d}:{value.minute:02d}"
+    )
+
+
 templates.env.filters["rupiah"] = format_rupiah
 templates.env.filters["date_id"] = format_date_id
 templates.env.filters["month_id"] = format_month_id
+templates.env.filters["datetime_id"] = format_datetime_id
 
