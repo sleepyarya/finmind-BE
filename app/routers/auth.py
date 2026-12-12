@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
 from app.models.user import User
-from app.schemas.auth import LoginRequest, LoginResponse, UserOut
+from app.schemas.auth import LoginRequest, LoginResponse, UserOut, _normalize_email
 from app.security import (
     create_access_token,
     dashboard_url_for_role,
@@ -16,6 +17,24 @@ from app.security import (
 from app.templating import templates
 
 router = APIRouter(tags=["Authentication"])
+
+
+def _find_user_by_email(db: Session, email: str) -> User | None:
+    """Cari pengguna berdasarkan email login.
+
+    Email disimpan huruf kecil, tetapi perbandingan di sini tetap memakai
+    ``lower()`` agar akun lama yang terlanjur tersimpan dengan huruf besar
+    tidak mendadak tidak dapat masuk. Hanya satu kredensial ini yang dipakai:
+    NIM tidak lagi bisa dipakai untuk login.
+    """
+    clean = _normalize_email(email)
+    if not clean:
+        return None
+    return (
+        db.query(User)
+        .filter(func.lower(User.email) == clean)
+        .first()
+    )
 
 
 def _set_auth_cookie(response: Response, token: str) -> None:
@@ -52,7 +71,7 @@ def login_page(request: Request, user: User | None = Depends(get_optional_user))
             "app_name": settings.APP_NAME,
             "app_debug": settings.APP_DEBUG,
             "error": None,
-            "nim": "",
+            "email": "",
         },
     )
 
@@ -60,12 +79,12 @@ def login_page(request: Request, user: User | None = Depends(get_optional_user))
 @router.post("/login")
 def login_submit(
     request: Request,
-    nim: str = Form(...),
+    email: str = Form(...),
     password: str = Form(...),
     db: Session = Depends(get_db),
 ):
-    clean_nim = nim.strip()
-    user = db.query(User).filter(User.nim == clean_nim).first()
+    clean_email = _normalize_email(email) or ""
+    user = _find_user_by_email(db, clean_email)
 
     if not user or not verify_password(password, user.password_hash):
         return templates.TemplateResponse(
@@ -74,13 +93,18 @@ def login_submit(
             context={
                 "app_name": settings.APP_NAME,
                 "app_debug": settings.APP_DEBUG,
-                "error": "NIM/Username atau password salah. Silakan periksa kembali.",
-                "nim": clean_nim,
+                "error": "Email atau password salah. Silakan periksa kembali.",
+                "email": clean_email,
             },
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
 
-    token = create_access_token(subject=user.nim, role=user.role, user_id=user.id)
+    # ``sub`` tetap berisi NIM bila ada agar identitas JWT & audit ML tidak
+    # berubah; akun tanpa NIM memakai emailnya. Pencarian pengguna dari token
+    # menangani kedua bentuk tersebut (lihat ``get_optional_user``).
+    token = create_access_token(
+        subject=user.nim or user.email, role=user.role, user_id=user.id
+    )
     redirect_target = dashboard_url_for_role(user.role)
     response = RedirectResponse(url=redirect_target, status_code=status.HTTP_303_SEE_OTHER)
     _set_auth_cookie(response, token)
@@ -100,16 +124,17 @@ def api_login(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    clean_nim = payload.nim.strip()
-    user = db.query(User).filter(User.nim == clean_nim).first()
+    user = _find_user_by_email(db, payload.email)
 
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="NIM atau password tidak valid.",
+            detail="Email atau password tidak valid.",
         )
 
-    token = create_access_token(subject=user.nim, role=user.role, user_id=user.id)
+    token = create_access_token(
+        subject=user.nim or user.email, role=user.role, user_id=user.id
+    )
     _set_auth_cookie(response, token)
 
     return LoginResponse(

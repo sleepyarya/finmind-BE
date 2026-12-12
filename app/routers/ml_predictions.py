@@ -1,7 +1,7 @@
 from typing import Optional
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Body, Depends, Form, Query, Request
+from fastapi import APIRouter, Body, Depends, Form, Query, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.services.finance_sync import (
     MONTH_REGEX,
     compute_real_risk_status,
     get_default_month,
+    read_budget_and_prediction,
     sync_budget_and_prediction,
     validate_target_month,
 )
@@ -27,9 +28,10 @@ router = APIRouter(tags=["ML Predictions"])
 
 
 def _build_ml_response(
-    db: Session, user_id: int, periode_bulan: str
+    db: Session, user_id: int, periode_bulan: str, generate: bool = False,
 ) -> MLPredictionResponse:
-    budget_row, forecast, _ = sync_budget_and_prediction(
+    reader = sync_budget_and_prediction if generate else read_budget_and_prediction
+    budget_row, forecast, _ = reader(
         db=db, user_id=user_id, target_month=periode_bulan
     )
 
@@ -105,7 +107,7 @@ def mahasiswa_predictions_page(
         if target_month and MONTH_REGEX.match(target_month.strip())
         else get_default_month()
     )
-    budget_row, forecast, _ = sync_budget_and_prediction(
+    budget_row, forecast, _ = read_budget_and_prediction(
         db=db, user_id=user.id, target_month=selected_month
     )
 
@@ -139,14 +141,18 @@ def web_run_ml_prediction(
         if target_month and MONTH_REGEX.match(target_month.strip())
         else get_default_month()
     )
-    sync_budget_and_prediction(db=db, user_id=user.id, target_month=selected_month)
+    if selected_month != get_default_month():
+        qs = urlencode({"target_month": selected_month,
+                        "err": "Prediksi baru hanya tersedia untuk bulan berjalan."})
+        return RedirectResponse(url=f"/mahasiswa/predictions?{qs}", status_code=303)
+    _, forecast, _ = sync_budget_and_prediction(db=db, user_id=user.id, target_month=selected_month)
     qs = urlencode(
         {
             "target_month": selected_month,
-            "msg": (
+            "msg" if forecast.available else "err": (
                 "Proyeksi FinMind-ML berhasil diperbarui untuk "
                 f"{selected_month}."
-            ),
+            ) if forecast.available else (forecast.error_message or "Prediksi belum tersedia. Periksa status layanan dan histori transaksi."),
         }
     )
     return RedirectResponse(url=f"/mahasiswa/predictions?{qs}", status_code=303)
@@ -161,7 +167,13 @@ def api_run_ml_prediction(
 ):
     chosen_month = target_month or (payload.target_month if payload else None)
     validated_month = validate_target_month(chosen_month)
-    return _build_ml_response(db=db, user_id=current_user.id, periode_bulan=validated_month)
+    if validated_month != get_default_month():
+        raise HTTPException(status_code=409, detail=(
+            "Prediksi baru hanya dapat dibuat untuk bulan berjalan. "
+            "Gunakan GET untuk membaca snapshot periode lain."
+        ))
+    return _build_ml_response(db=db, user_id=current_user.id,
+                              periode_bulan=validated_month, generate=True)
 
 
 @router.get("/api/ml/predictions/{periode_bulan}", response_model=MLPredictionResponse)

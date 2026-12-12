@@ -4,6 +4,7 @@ from typing import Optional
 import bcrypt
 from fastapi import Depends, HTTPException, Request, status
 from jose import JWTError, jwt
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -88,6 +89,24 @@ def extract_token_from_request(request: Request) -> Optional[str]:
     return None
 
 
+def _find_user_by_subject(db: Session, subject: str) -> Optional[User]:
+    """Cari pengguna dari klaim ``sub`` token.
+
+    ``sub`` berisi NIM bila pengguna memilikinya (identitas lama dipertahankan
+    agar audit ML tidak berubah), dan berisi email untuk akun tanpa NIM. Karena
+    itu kedua kolom dicoba; tanpa ini akun berbasis email akan lolos login
+    tetapi setiap request berikutnya gagal 401.
+    """
+    clean = (subject or "").strip()
+    if not clean:
+        return None
+
+    user = db.query(User).filter(User.nim == clean).first()
+    if user:
+        return user
+    return db.query(User).filter(func.lower(User.email) == clean.lower()).first()
+
+
 def get_optional_user(
     request: Request, db: Session = Depends(get_db)
 ) -> Optional[User]:
@@ -100,11 +119,11 @@ def get_optional_user(
     if not payload:
         return None
 
-    nim = payload.get("sub")
-    if not nim:
+    subject = payload.get("sub")
+    if not subject:
         return None
 
-    return db.query(User).filter(User.nim == nim).first()
+    return _find_user_by_subject(db, subject)
 
 
 def get_current_user_api(

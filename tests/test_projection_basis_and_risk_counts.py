@@ -6,7 +6,7 @@ Dua hal yang dikunci di sini:
 ``as_of`` dari FinMind-ML adalah *tanggal acuan prediksi* (hari observasi
 terakhir yang dipakai model), bukan tanggal target dan bukan tanggal sistem.
 Karena ``predicted_total_expense_7d`` mencakup ``as_of + 1 .. as_of + 7``,
-hari yang masih perlu diestimasi adalah ``last_day - as_of - 7``.
+hari yang masih perlu diestimasi adalah ``last_day - as_of``.
 
 **B. Semantik ``risk_counts`` pada dashboard admin.**
 ``risk_counts`` mencerminkan risiko **aktual** mahasiswa (``real_risk_status``),
@@ -161,23 +161,23 @@ def test_as_of_is_prediction_reference_not_system_date() -> None:
 
     Deterministik: seluruh tanggal dipatok, tidak memakai ``date.today()``.
     """
-    # 5 Nov -> sisa 25 hari; 7 hari sudah dicakup proyeksi -> 18 hari tambahan.
-    # Laju 700.000/7 = 100.000/hari -> 1.000.000 + 100.000*18 = 2.800.000.
+    # 5 Nov -> seluruh 25 hari tersisa belum tercakup realisasi.
+    # Laju 700.000/7 = 100.000/hari -> 1.000.000 + 100.000*25 = 3.500.000.
     assert project_month_end_expense(
         current_expense=1_000_000.0,
         projected_7d_expense=700_000.0,
         as_of=date(2026, 11, 5),
         last_day_of_month=LAST_DAY,
-    ) == 2_800_000.0
+    ) == 3_500_000.0
 
     # 24 Nov -> sisa 6 hari, seluruhnya tercakup horizon 7 hari.
-    # Tidak ada hari tambahan: estimasi = realisasi (tidak double-count).
+    # Enam hari diprorata dari prediksi tujuh hari.
     assert project_month_end_expense(
         current_expense=1_000_000.0,
         projected_7d_expense=700_000.0,
         as_of=date(2026, 11, 24),
         last_day_of_month=LAST_DAY,
-    ) == 1_000_000.0
+    ) == 1_600_000.0
     print("OK as_of = tanggal acuan prediksi, horizon 7 hari tidak dihitung dua kali")
 
 
@@ -196,7 +196,7 @@ def test_november_snapshot_uses_november_basis() -> None:
         )
         for _ in range(3)
     }
-    assert results == {2_872_000.0}, results
+    assert results == {3_572_000.0}, results
 
     # Basis yang berbeda menghasilkan angka yang berbeda: bukti bahwa tanggal
     # acuan benar-benar dipakai, bukan diabaikan.
@@ -206,7 +206,7 @@ def test_november_snapshot_uses_november_basis() -> None:
         as_of=date(2026, 11, 12),
         last_day_of_month=LAST_DAY,
     )
-    assert other == 2_172_000.0, other
+    assert other == 2_872_000.0, other
     assert other != results.pop()
     print("OK snapshot 5 Nov memakai basis 5 Nov (deterministik)")
 
@@ -265,7 +265,7 @@ def test_sync_keeps_ml_as_of_and_stored_projection(db) -> None:
     assert float(row.projected_7d_expense) == 600_000.0, (
         "proyeksi 7 hari tersimpan tidak boleh dihapus"
     )
-    assert row.prediction_state == PredictionState.STALE.value
+    assert row.prediction_state == PredictionState.FRESH.value
     print("OK as_of snapshot dipertahankan; proyeksi tersimpan tidak terhapus")
 
 
@@ -313,8 +313,8 @@ def test_current_month_projection_uses_reference_date() -> None:
         as_of=date(2026, 11, 5),
         last_day_of_month=LAST_DAY,
     )
-    # Sisa 25 hari - 7 hari horizon = 18 hari * 100.000 = 1.800.000.
-    assert expected == 2_872_000.0, expected
+    # Sisa 25 hari * 100.000/hari = 2.500.000 ditambah realisasi.
+    assert expected == 3_572_000.0, expected
     assert ML_HORIZON_DAYS == 7
     print("OK prediksi bulan berjalan memakai tanggal acuan (bukan hari ini)")
 

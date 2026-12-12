@@ -369,13 +369,13 @@ Karena `predicted_total_expense_7d` mencakup `as_of + 1 .. as_of + 7`, sisa hari
 yang masih perlu diestimasi adalah:
 
 ```
-uncovered_days = max(0, (last_day - as_of) - 7)
-akhir_bulan    = realisasi + (proyeksi_7h / 7) * uncovered_days
+remaining_days = max(0, (last_day - as_of).days)
+akhir_bulan    = realisasi + (proyeksi_7h / 7) * remaining_days
 ```
 
-Tanpa pengurangan horizon, hari yang sudah ada di dalam proyeksi terhitung dua
-kali. Bila `as_of` tidak tersedia, realisasi dipakai apa adanya — tidak ada
-tanggal acuan yang dikarang.
+Realisasi hanya mencakup hari sampai `as_of`; seluruh sisa hari belum tercakup.
+Karena itu horizon tidak dikurangi dari sisa hari. Bila `as_of` tidak tersedia,
+realisasi dipakai apa adanya — tidak ada tanggal acuan yang dikarang.
 
 #### Klasifikasi baris lama (backfill)
 
@@ -542,21 +542,70 @@ FINMIND_ML_EXAMPLE="D:/path/findmind-ml/outputs/metrics/recommendation_example.j
 
 ## Akun Default (Auto-Seeder)
 
-Saat aplikasi startup pertama kali (atau tabel `users` masih kosong), `app/seeder.py` otomatis membuat 2 akun:
+Saat aplikasi startup pertama kali (atau tabel `users` masih kosong), `app/seeder.py` otomatis membuat 2 akun.
 
-| Role | NIM / Username | Password | Nama | Redirect Dashboard |
+**Login memakai email**, bukan NIM. Kolom `nim` hanya identitas akademik dan boleh kosong.
+
+| Role | Email | Password | Nama | Redirect Dashboard |
 | :--- | :--- | :--- | :--- | :--- |
-| `mahasiswa` | `244107020195` | `244107020195` | Arya Ramadhan | `/mahasiswa/dashboard` |
-| `admin` | `admin` | `admin` | Administrator FinMind | `/admin/dashboard` |
+| `mahasiswa` | `arya.ramadhan@finmind.app` | `FinMind123` | Arya Ramadhan | `/mahasiswa/dashboard` |
+| `admin` | `admin@finmind.app` | `Admin123` | Administrator FinMind | `/admin/dashboard` |
+
+### Migrasi database lama: login beralih ke email
+
+Pendaftaran akun sudah meminta email sejak awal, tetapi login masih memakai
+NIM/username — akibatnya pengguna mendaftar dengan email lalu tidak dapat masuk
+dengan data yang baru saja ia isi. Migrasi `002` menutup celah itu:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f migrations/002_add_user_email.sql
+```
+
+Isi migrasi (`migrations/002_add_user_email.sql`):
+
+- menambah kolom `email` (`VARCHAR(160)`), unik **tanpa memandang huruf besar/kecil**;
+- membuat `nim` boleh `NULL` (admin tidak punya NIM);
+- mengisi email baris lama dari NIM (`<nim>@finmind.app`) supaya setiap akun
+  langsung punya kredensial. **Alamat hasil backfill perlu diganti** bila bukan
+  alamat sebenarnya; migrasi tidak mengarang alamat pribadi.
+
+Password **tidak** direset oleh migrasi. Untuk menyiapkan akun demo yang mudah
+diketik, jalankan skrip terpisah:
+
+```bash
+python scripts/set_demo_credentials.py            # email + password akun demo
+python scripts/apply_email_login_migration.py     # migrasi + kosongkan transaksi
+python scripts/cleanup_test_accounts.py           # hapus akun sisa uji integrasi
+```
+
+Verifikasi tanpa membuka port (memakai `TestClient`):
+
+```bash
+python scripts/verify_email_login_live.py
+```
+
+### Perubahan kontrak API
+
+| Sebelum | Sesudah |
+| :--- | :--- |
+| `POST /api/auth/login` body `{"nim": "...", "password": "..."}` | `{"email": "...", "password": "..."}` |
+| `POST /login` (form web) field `nim` | field `email` |
+| `UserOut.nim` wajib | `UserOut.nim` opsional, `UserOut.email` wajib |
+| `UserCreate.nim` wajib | `UserCreate.email` wajib, `nim` opsional |
+
+Email dinormalisasi (dipangkas, huruf kecil) di klien maupun backend, sehingga
+`Budi@Mail.com` dan `budi@mail.com` adalah akun yang sama. Klaim `sub` pada JWT
+tetap berisi NIM bila akun memilikinya, dan berisi email untuk akun tanpa NIM —
+`get_optional_user` menangani keduanya sehingga sesi lama tetap berlaku.
 
 ---
 
 ## Ringkasan Endpoint Utama
 
 ### Autentikasi (Single Login)
-- `GET /login` & `POST /login` — Halaman login web (cookie `HttpOnly` JWT + redirect otomatis sesuai `role`)
-- `POST /api/auth/login` — Login REST API (`nim`, `password`) mengembalikan Bearer JWT & `redirect_url`
-- `GET /api/auth/me` — Profil pengguna aktif
+- `GET /login` & `POST /login` — Halaman login web (cookie `HttpOnly` JWT + redirect otomatis sesuai `role`). Field: `email`, `password`.
+- `POST /api/auth/login` — Login REST API (`email`, `password`) mengembalikan Bearer JWT & `redirect_url`
+- `GET /api/auth/me` — Profil pengguna aktif (`id`, `nim` opsional, `email`, `nama`, `role`)
 - `GET /logout` / `POST /api/auth/logout` — Logout
 
 ### Dashboard & Core Keuangan
@@ -575,3 +624,26 @@ Saat aplikasi startup pertama kali (atau tabel `users` masih kosong), `app/seede
 > `ml_confidence`. Keduanya milik forecaster lama dan tidak diterbitkan oleh
 > model Random Forest Regressor, sehingga menyertakannya berarti mengarang angka.
 > `category_predictions` tetap ada tetapi bersifat opsional (boleh kosong).
+
+
+### Penyempurnaan integrasi: snapshot dan analisis aktual
+
+- GET `/api/ml/predictions/{YYYY-MM}` hanya membaca snapshot tanpa inferensi atau
+  penulisan. Respons `prediction_state=never`, `model_status=NOT_GENERATED`, dan
+  proyeksi tujuh hari `null` menandakan snapshot belum tersedia.
+- POST `/api/ml/predict` hanya membuat prediksi bulan berjalan. Periode lain
+  ditolak 409; snapshot historis dibaca melalui GET. Permintaan identik untuk
+  snapshot terbaru pada hari yang sama menggunakan hasil tersimpan.
+- Dashboard, halaman anggaran, dan navigasi Flutter tidak memicu inferensi.
+- Proyeksi akhir bulan = realisasi + `(prediksi_7_hari / 7) * sisa_hari`.
+  Proyeksi agregat diprorata jika sisa bulan kurang dari tujuh hari. Snapshot
+  bulan berjalan dengan basis rumus lama ditandai perlu diperbarui saat dibaca.
+- Pemasukan dan grafik harian memakai transaksi aktual, tanpa substitusi
+  anggaran sebagai pemasukan atau interpolasi pengeluaran harian.
+- Pola Konsumsi memakai GET `/api/analysis/spending-pattern?target_month=YYYY-MM`.
+  Persentase jumlah transaksi terpisah dari persentase nominal. Perbandingan
+  bulan berjalan memakai tanggal setara, termasuk ketika bulan lalu lebih pendek.
+- Kategori inference memakai padanan eksplisit. Kategori custom/tidak dikenal
+  dan Lainnya menghasilkan `ML_INVALID_INPUT` tanpa membuang transaksi dari
+  analisis aktual. Akun tanpa NIM memakai `finmind:user:<id>` sebagai student.
+- K-Means tetap penelitian; artefak aktif Random Forest tidak dilatih ulang.

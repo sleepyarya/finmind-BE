@@ -41,6 +41,7 @@ Kode status yang ditangani:
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Iterable, Optional
@@ -250,7 +251,8 @@ def _as_float(value: Any) -> Optional[float]:
     if value is None or value == "":
         return None
     try:
-        return round(float(value), 2)
+        result = round(float(value), 2)
+        return result if math.isfinite(result) else None
     except (TypeError, ValueError):
         return None
 

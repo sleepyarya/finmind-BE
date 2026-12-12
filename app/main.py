@@ -9,6 +9,7 @@ import app.models  # noqa: F401 - ensure all SQLAlchemy models are registered on
 from app.config import APP_DIR, settings
 from app.database import Base, SessionLocal, engine
 from app.routers import (
+    analysis,
     auth,
     budgets,
     categories,
@@ -65,6 +66,7 @@ app.include_router(transactions.router)
 app.include_router(categories.router)
 app.include_router(budgets.router)
 app.include_router(ml_predictions.router)
+app.include_router(analysis.router)
 
 
 @app.get("/api/health", tags=["System"])

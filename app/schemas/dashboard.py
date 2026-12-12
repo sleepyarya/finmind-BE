@@ -68,7 +68,11 @@ class DashboardSummaryResponse(BaseModel):
 
 class StudentRiskRow(BaseModel):
     user_id: int
-    nim: str
+    #: Email login pemilik baris. Ditampilkan di tabel monitoring admin karena
+    #: inilah identitas yang dipakai pengguna untuk masuk.
+    email: str
+    #: NIM akademik; ``None`` untuk akun tanpa NIM (mis. admin).
+    nim: str | None = None
     nama: str
     monthly_budget: float
     current_expense: float

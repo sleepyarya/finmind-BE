@@ -108,10 +108,14 @@ def normalize_category_name(name: str | None) -> str:
     return " ".join(text.split())
 
 
-def map_category(name: str | None) -> str:
+def map_category(name: str | None, *, strict: bool = False) -> str:
     """Petakan nama kategori Backend ke salah satu dari tujuh kategori ML.
 
-    Urutan pencarian: padanan persis, lalu kata kunci. Bila keduanya gagal,
+    Inferensi produksi memakai ``strict=True``: hanya kategori resmi dan
+    padanan eksplisit yang diterima. Mode kompatibilitas default dipertahankan
+    untuk konsumen lama dan pengujian, bukan untuk membentuk payload model.
+
+    Pada mode kompatibilitas: padanan persis, lalu kata kunci. Bila keduanya gagal,
     kategori penampung :data:`FALLBACK_ML_CATEGORY` dipakai supaya transaksi
     tetap ikut terhitung pada total pengeluaran.
 
@@ -122,6 +126,20 @@ def map_category(name: str | None) -> str:
         Salah satu nilai pada :data:`ML_CATEGORIES`.
     """
     normalized = normalize_category_name(name)
+    if strict:
+        # Only explicit aliases are valid for inference. A custom name is not
+        # evidence of its semantics; in particular "Lainnya" is not Stationery.
+        official = {category.lower(): category for category in ML_CATEGORIES}
+        if normalized in official:
+            return official[normalized]
+        exact = EXACT_CATEGORY_MAP.get(normalized)
+        if exact is not None and normalized != "lainnya":
+            return "Stationery" if exact == "Akademik_placeholder" else exact
+        raise ValueError(
+            f"Kategori '{name or 'Tanpa Kategori'}' belum memiliki padanan ML eksplisit. "
+            "Pilih kategori pengeluaran resmi untuk membuat prediksi; "
+            "transaksi tetap tersimpan dan tidak dibuang dari analisis aktual."
+        )
     if not normalized:
         return FALLBACK_ML_CATEGORY
 

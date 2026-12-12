@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -44,6 +45,20 @@ def _safe_month_param(target_month: Optional[str]) -> str:
     if target_month and MONTH_REGEX.match(target_month.strip()):
         return target_month.strip()
     return get_default_month()
+
+
+def _first_validation_message(error: ValidationError) -> str:
+    """Pesan validasi pertama dalam bahasa manusia untuk flash web.
+
+    Form HTML tidak punya jalur 422 seperti API JSON, jadi kegagalan
+    ``UserCreate`` (mis. email tanpa ``@``) harus diubah menjadi ``err=`` agar
+    pengguna melihat sebabnya, bukan halaman error mentah.
+    """
+    for item in error.errors():
+        message = str(item.get("msg", "")).replace("Value error, ", "").strip()
+        if message:
+            return message
+    return "Data akun tidak valid."
 
 
 def _count_prediction_states(rows: list[StudentRiskRow]) -> dict[str, int]:
@@ -168,6 +183,7 @@ def _build_admin_overview(db: Session, target_month: str) -> AdminDashboardSumma
 
         monitor_row = StudentRiskRow(
             user_id=mhs.id,
+            email=mhs.email or '',
             nim=mhs.nim,
             nama=mhs.nama,
             monthly_budget=budget_amt,
@@ -311,27 +327,52 @@ def admin_dashboard_page(
 
 @router.post("/admin/users")
 def admin_create_user_web(
-    nim: str = Form(...),
+    email: str = Form(...),
     nama: str = Form(...),
     password: str = Form(...),
     role: Literal["admin", "mahasiswa"] = Form("mahasiswa"),
+    nim: Optional[str] = Form(default=None),
     target_month: Optional[str] = Form(default=None),
     admin_user: User = Depends(require_web_admin),
     db: Session = Depends(get_db),
 ):
     month_param = _safe_month_param(target_month)
-    clean_nim = nim.strip()
-    if db.query(User).filter(User.nim == clean_nim).first():
+    try:
+        payload = UserCreate(
+            email=email,
+            nama=nama,
+            password=password,
+            role=role,
+            nim=nim,
+        )
+    except ValidationError as error:
         qs = urlencode(
-            {"target_month": month_param, "err": f"NIM '{clean_nim}' sudah terdaftar."}
+            {"target_month": month_param, "err": _first_validation_message(error)}
+        )
+        return RedirectResponse(url=f"/admin/dashboard?{qs}", status_code=303)
+
+    existing = db.query(User).filter(func.lower(User.email) == payload.email).first()
+    if existing:
+        qs = urlencode(
+            {
+                "target_month": month_param,
+                "err": f"Email '{payload.email}' sudah terdaftar.",
+            }
+        )
+        return RedirectResponse(url=f"/admin/dashboard?{qs}", status_code=303)
+
+    if payload.nim and db.query(User).filter(User.nim == payload.nim).first():
+        qs = urlencode(
+            {"target_month": month_param, "err": f"NIM '{payload.nim}' sudah terdaftar."}
         )
         return RedirectResponse(url=f"/admin/dashboard?{qs}", status_code=303)
 
     new_user = User(
-        nim=clean_nim,
-        nama=nama.strip(),
-        password_hash=hash_password(password),
-        role=role,
+        email=payload.email,
+        nim=payload.nim,
+        nama=payload.nama.strip(),
+        password_hash=hash_password(payload.password),
+        role=payload.role,
     )
     db.add(new_user)
     db.commit()
@@ -339,7 +380,7 @@ def admin_create_user_web(
     qs = urlencode(
         {
             "target_month": month_param,
-            "msg": f"Akun {role} '{clean_nim}' berhasil ditambahkan.",
+            "msg": f"Akun {payload.role} '{payload.email}' berhasil ditambahkan.",
         }
     )
     return RedirectResponse(url=f"/admin/dashboard?{qs}", status_code=303)
@@ -378,15 +419,21 @@ def api_admin_create_user(
     admin_user: User = Depends(require_api_admin),
     db: Session = Depends(get_db),
 ):
-    clean_nim = payload.nim.strip()
-    if db.query(User).filter(User.nim == clean_nim).first():
+    if db.query(User).filter(func.lower(User.email) == payload.email).first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"NIM '{clean_nim}' sudah digunakan.",
+            detail=f"Email '{payload.email}' sudah digunakan.",
+        )
+
+    if payload.nim and db.query(User).filter(User.nim == payload.nim).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"NIM '{payload.nim}' sudah digunakan.",
         )
 
     new_user = User(
-        nim=clean_nim,
+        email=payload.email,
+        nim=payload.nim,
         nama=payload.nama.strip(),
         password_hash=hash_password(payload.password),
         role=payload.role,

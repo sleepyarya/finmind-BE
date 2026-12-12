@@ -17,7 +17,14 @@ class User(Base):
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    nim = Column(String(50), unique=True, nullable=False, index=True)
+    #: NIM mahasiswa — identitas akademik, **bukan** kredensial login.
+    #: Boleh kosong untuk akun yang tidak memiliki NIM (mis. admin), karena
+    #: yang dipakai untuk masuk adalah [email].
+    nim = Column(String(50), unique=True, nullable=True, index=True)
+    #: Email login. Disimpan dalam huruf kecil dan dipakai sebagai satu-satunya
+    #: kredensial username, sehingga daftar akun dan login memakai nilai yang
+    #: sama. Unik tanpa memandang besar-kecil huruf (lihat migrasi 002).
+    email = Column(String(160), unique=True, nullable=True, index=True)
     password_hash = Column("password", String, nullable=False)
     nama = Column(String(120), nullable=False)
     role = Column(String(20), nullable=False, default=UserRole.MAHASISWA.value)

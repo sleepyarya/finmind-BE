@@ -214,7 +214,7 @@ def _make_session_fixture():
         (3, "Transportasi", 15000.0),
         (5, "Kos & Utilitas", 900000.0),
         (8, "Akademik & Buku", 60000.0),
-        (11, "Lainnya", 20000.0),
+        (11, "Kesehatan", 20000.0),
         (14, "Makanan & Minuman", 42000.0),
     ]
     for offset, kategori, nominal in samples:
@@ -268,9 +268,9 @@ def test_happy_path() -> None:
     #    dan proyeksi mencakup ``as_of + 1 .. as_of + 7``, jadi hari tambahan
     #    adalah ``sisa_hari - 7`` (lihat ``project_month_end_expense``).
     days_left = (_last_day_of_fixed_month() - FIXED_TODAY).days
-    uncovered_days = max(0, days_left - finance_sync.ML_HORIZON_DAYS)
+    remaining_days = max(0, days_left)
     expected_projection = round(
-        expected_month_total + (PREDICTED_7D / 7.0) * uncovered_days, 2
+        expected_month_total + (PREDICTED_7D / 7.0) * remaining_days, 2
     )
     assert float(budget_row.ml_predicted_expense) == expected_projection, (
         float(budget_row.ml_predicted_expense),

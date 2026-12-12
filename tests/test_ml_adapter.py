@@ -46,8 +46,8 @@ def test_amount_sums_preserved() -> None:
                 ("Transportasi", 8000.0),
                 ("Kos & Utilitas", 1200000.0),
                 ("Akademik & Buku", 45000.0),
-                ("Lainnya", 5000.0),
-                ("Kategori Karangan", 12000.0),
+                ("Kesehatan", 5000.0),
+                ("Food", 12000.0),
             ]
         )
     ]

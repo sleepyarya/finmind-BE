@@ -83,6 +83,8 @@ def _reset_tables(db) -> None:
 def _make_user(db, nim: str, nama: str, role: str = UserRole.MAHASISWA.value) -> User:
     user = User(
         nim=nim,
+        # Email adalah kredensial login, jadi setiap akun uji wajib punya.
+        email=f"{nim.strip().lower()}@finmind.app",
         nama=nama,
         password_hash=hash_password("rahasia123"),
         role=role,
@@ -737,6 +739,77 @@ def test_admin_template_renders_mixed_states(db) -> None:
     assert "fresh" in html and "stale" in html and "never" in html
     assert "None" not in html, "nilai None tidak boleh bocor ke HTML admin"
     print("OK template admin: campuran fresh/stale/never render bersih")
+
+
+# ---------------------------------------------------------------------------
+# 13. Tabel monitoring admin memakai email (kredensial login), bukan NIM
+# ---------------------------------------------------------------------------
+def test_admin_monitor_shows_login_email(db) -> None:
+    """Kolom identitas pada tabel admin harus email.
+
+    Pendaftaran akun memakai email, jadi tabel monitoring yang hanya menampilkan
+    NIM menyembunyikan identitas yang benar-benar dipakai pengguna untuk masuk.
+    """
+    _reset_tables(db)
+    mhs = _make_user(db, "2210512018", "Email Login")
+
+    summary = _build_admin_overview(db=db, target_month=TARGET_MONTH)
+    row = _row_for(summary, mhs)
+
+    assert row.email == "2210512018@finmind.app", row.email
+    assert row.nim == "2210512018", "NIM tetap tersimpan sebagai identitas akademik"
+
+    html = _client_for(_make_admin(db)).get(
+        f"/admin/dashboard?target_month={TARGET_MONTH}"
+    ).text
+    assert "2210512018@finmind.app" in html, "email login wajib tampil di tabel admin"
+    assert "Nama Lengkap" in html and 'name="email"' in html, (
+        "form tambah akun harus meminta email"
+    )
+    print("OK tabel admin: email login tampil, NIM tetap tersimpan")
+
+
+# ---------------------------------------------------------------------------
+# 14. Ringkasan dashboard: transaction_count dari realisasi, bukan audit ML
+# ---------------------------------------------------------------------------
+def test_dashboard_transaction_count_from_realisation(db) -> None:
+    """``transaction_count`` harus menghitung transaksi pengeluaran bulan itu.
+
+    Sebelumnya nilainya diambil dari audit payload FinMind-ML, sehingga menjadi
+    0 saat ML nonaktif / riwayat kurang / layanan mati — padahal realisasinya
+    ada dan ``current_expense`` terisi. Klien memakainya untuk memastikan
+    transaksi baru benar-benar tercatat.
+    """
+    from app.services.finance_sync import build_dashboard_summary
+
+    _reset_tables(db)
+    mhs = _make_user(db, "2210512019", "Hitung Transaksi")
+
+    empty = build_dashboard_summary(
+        db=db, user_id=mhs.id, target_month=TARGET_MONTH
+    )
+    assert empty["transaction_count"] == 0, empty["transaction_count"]
+
+    _make_expense(db, mhs, 40_000.0, day=6)
+    _make_expense(db, mhs, 60_000.0, day=7)
+    # Pemasukan tidak ikut dihitung sebagai transaksi pengeluaran.
+    db.add(
+        Transaction(
+            user_id=mhs.id,
+            jenis=TransactionType.PEMASUKAN.value,
+            kategori="Beasiswa",
+            nominal=1_000_000.0,
+            tanggal=date(2026, 11, 8),
+        )
+    )
+    db.commit()
+
+    filled = build_dashboard_summary(
+        db=db, user_id=mhs.id, target_month=TARGET_MONTH
+    )
+    assert filled["transaction_count"] == 2, filled["transaction_count"]
+    assert filled["current_expense"] == 100_000.0, filled["current_expense"]
+    print("OK dashboard: transaction_count mengikuti realisasi, bukan audit ML")
 
 
 if __name__ == "__main__":

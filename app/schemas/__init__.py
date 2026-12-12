@@ -12,6 +12,7 @@ from app.schemas.ml_prediction import (
     MLPredictionResponse,
     MLPredictRequest,
 )
+from app.schemas.spending_pattern import SpendingPatternResponse
 from app.schemas.transaction import (
     TransactionCreate,
     TransactionOut,
@@ -39,5 +40,6 @@ __all__ = [
     "DashboardSummaryResponse",
     "StudentRiskRow",
     "AdminDashboardSummaryResponse",
+    "SpendingPatternResponse",
 ]
 

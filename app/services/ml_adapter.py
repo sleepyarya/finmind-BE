@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+import math
 from typing import Any, Iterable, Optional, Sequence
 
 from app.services.category_mapping import is_recognized_category, map_category
@@ -41,19 +42,29 @@ class MLAdapterError(ValueError):
     """Data Backend tidak dapat diubah menjadi permintaan ML yang valid."""
 
 
+class MLInputError(MLAdapterError):
+    """Invalid identity, category or value, distinct from missing history."""
+
+
 # =============================================================================
 # Identitas mahasiswa
 # =============================================================================
 def resolve_student_identifier(user: Any) -> str:
     """Ambil ``nim`` sebagai ``student`` untuk FinMind-ML.
 
-    ``nim`` dipilih karena unik per pengguna; ``nama`` tidak unik sehingga dua
-    mahasiswa bernama sama akan berbagi riwayat di sisi ML.
+    NIM lama dipertahankan; akun tanpa NIM memakai ``finmind:user:<id>``.
+    Nama tampilan tidak digunakan sebagai identitas.
 
     Raises:
-        MLAdapterError: ``nim`` tidak tersedia atau kosong.
+        MLAdapterError: NIM dan ID internal sama-sama tidak tersedia.
     """
+    # The ML student column is an opaque grouping key, never a model feature.
+    # Preserve existing NIM keys, use an immutable internal ID when NIM is absent.
     nim = getattr(user, "nim", None)
+    if not str(nim or "").strip():
+        user_id = getattr(user, "id", None)
+        if isinstance(user_id, int) and user_id > 0:
+            return f"finmind:user:{user_id}"
     if nim is None:
         raise MLAdapterError(
             "Pengguna tidak memiliki NIM; identitas 'student' FinMind-ML tidak "
@@ -76,10 +87,13 @@ def _to_amount(nominal: Any) -> float:
     keduanya divalidasi di depan.
     """
     if nominal is None:
-        raise MLAdapterError("Terdapat transaksi tanpa nominal.")
-    amount = round(float(nominal), 2)
-    if amount < 0:
-        raise MLAdapterError(f"Nominal negatif tidak didukung FinMind-ML: {amount}.")
+        raise MLInputError("Terdapat transaksi tanpa nominal.")
+    try:
+        amount = round(float(nominal), 2)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise MLInputError("Nominal transaksi bukan angka yang valid.") from error
+    if not math.isfinite(amount) or amount < 0:
+        raise MLInputError("Nominal harus berupa angka terbatas dan tidak negatif.")
     return amount
 
 
@@ -106,10 +120,14 @@ def to_ml_transaction(transaction: Any) -> dict[str, Any]:
         else _student_from_transaction(transaction)
     )
 
+    try:
+        category = map_category(getattr(transaction, "kategori", None), strict=True)
+    except ValueError as error:
+        raise MLInputError(str(error)) from error
     return {
         "date": tanggal.isoformat(),
         "student": student,
-        "category": map_category(getattr(transaction, "kategori", None)),
+        "category": category,
         "amount": _to_amount(getattr(transaction, "nominal", None)),
     }
 
@@ -137,7 +155,7 @@ def to_ml_transactions(transactions: Iterable[Any]) -> list[dict[str, Any]]:
 # =============================================================================
 def history_window_start(as_of: date, history_days: int = DEFAULT_HISTORY_DAYS) -> date:
     """Tanggal paling awal yang masih ikut dikirim (inklusif)."""
-    return as_of - timedelta(days=max(1, history_days))
+    return as_of - timedelta(days=max(1, history_days) - 1)
 
 
 @dataclass(frozen=True)
@@ -227,12 +245,23 @@ def build_ml_payload(
     dates: list[date] = []
 
     for transaction in transactions:
+        kind = getattr(transaction, "jenis", "pengeluaran")
+        if kind != "pengeluaran":
+            continue
+        transaction_date = getattr(transaction, "tanggal", None)
+        if isinstance(transaction_date, date) and transaction_date > reference_date:
+            continue
+        if isinstance(transaction_date, date) and transaction_date < window_start:
+            requested_total += _to_amount(getattr(transaction, "nominal", None))
+            continue
         row = to_ml_transaction(transaction)
+        if row["student"] != resolve_student_identifier(user):
+            raise MLInputError("Riwayat transaksi tidak sesuai dengan pemilik akun.")
         amount = float(row["amount"])
         requested_total += amount
 
         tanggal = getattr(transaction, "tanggal")
-        if tanggal < window_start:
+        if tanggal < window_start or tanggal > reference_date:
             continue
 
         source_total += amount
@@ -255,7 +284,7 @@ def build_ml_payload(
     rows.sort(key=lambda row: (row["date"], row["category"]))
     oldest = min(dates) if dates else None
     newest = max(dates) if dates else None
-    available_days = (reference_date - oldest).days if oldest else 0
+    available_days = (reference_date - oldest).days + 1 if oldest else 0
     fallback_names = tuple(
         sorted(category for category in unsupported_categories if category)
     )

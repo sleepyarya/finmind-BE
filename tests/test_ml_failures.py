@@ -116,46 +116,37 @@ def test_empty_transactions_never_sent() -> None:
 
 
 def test_month_end_projection() -> None:
-    """Proyeksi hanya menambah hari yang **belum** dicakup horizon 7 hari.
-
-    ``as_of`` adalah tanggal acuan prediksi (hari observasi terakhir), dan
-    ``predicted_total_expense_7d`` mencakup ``as_of + 1 .. as_of + 7``. Jadi
-    hari yang perlu ditambahkan hanyalah ``last_day - as_of - 7``.
-
-    Kasus ``as_of = 25 Nov``, akhir bulan ``30 Nov``: horizon 7 hari sudah
-    mencapai 2 Des, artinya **seluruh** sisa bulan sudah terwakili proyeksi.
-    Menambahkan 5 hari lagi akan menghitung 25 Nov-2 Des dua kali.
-    """
+    """Realisasi + laju harian untuk semua sisa hari, dibatasi akhir bulan."""
     last_day = date(2026, 11, 30)
 
-    # Seluruh sisa bulan tercakup horizon 7 hari -> tidak ada hari tambahan.
+    # Lima hari tersisa diprorata: 1000 + (700/7)*5 = 1500.
     projected_covered = project_month_end_expense(
         current_expense=1000.0,
         projected_7d_expense=700.0,
         as_of=date(2026, 11, 25),
         last_day_of_month=last_day,
     )
-    assert projected_covered == 1000.0, projected_covered
+    assert projected_covered == 1500.0, projected_covered
 
-    # Acuan lebih awal: sisa 20 hari, 7 hari sudah dicakup -> 13 hari tambahan.
-    # Laju 700/7 = 100/hari -> 1000 + 100*13 = 2300.
+    # Acuan lebih awal: seluruh 20 hari belum tercakup realisasi.
+    # Laju 700/7 = 100/hari -> 1000 + 100*20 = 3000.
     projected_extra = project_month_end_expense(
         current_expense=1000.0,
         projected_7d_expense=700.0,
         as_of=date(2026, 11, 10),
         last_day_of_month=last_day,
     )
-    assert projected_extra == 2300.0, projected_extra
+    assert projected_extra == 3000.0, projected_extra
 
     # Snapshot 5 Nov dihitung dengan basis 5 Nov, bukan tanggal sistem.
-    # Sisa 25 hari, 7 sudah dicakup -> 18 hari tambahan -> 1000 + 100*18 = 2800.
+    # Sisa 25 hari -> 1000 + 100*25 = 3500.
     projected_nov5 = project_month_end_expense(
         current_expense=1000.0,
         projected_7d_expense=700.0,
         as_of=date(2026, 11, 5),
         last_day_of_month=last_day,
     )
-    assert projected_nov5 == 2800.0, projected_nov5
+    assert projected_nov5 == 3500.0, projected_nov5
 
     # Acuan sudah melewati akhir bulan -> realisasi apa adanya.
     assert (

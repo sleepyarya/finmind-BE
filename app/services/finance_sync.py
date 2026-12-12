@@ -17,7 +17,9 @@ Alur kerjanya:
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+import math
+from types import SimpleNamespace
 from typing import Any, Optional
 
 from fastapi import HTTPException, status
@@ -31,6 +33,7 @@ from app.models.user import User
 from app.services import ml_client
 from app.services.ml_adapter import (
     MLAdapterError,
+    MLInputError,
     build_ml_payload,
     history_window_start,
 )
@@ -56,29 +59,6 @@ MODEL_STATUS_INVALID_INPUT = "ML_INVALID_INPUT"
 
 #: Pengeluaran tidak pernah negatif.
 MIN_EXPENSE = 0.0
-
-
-class _SystemDateFallback:
-    """Penanda eksplisit bahwa tanggal sistem **terpaksa** dipakai.
-
-    Sengaja bukan fungsi biasa: seluruh modul ini diuji dengan mengganti
-    ``finance_sync.date`` menjadi kelas tiruan (lihat
-    ``tests/test_finance_sync_ml.py``), dan pemakaian ``date.today()`` di sini
-    akan membuat hasil bergantung pada jam mesin.
-
-    Objek ini hanya dievaluasi ketika FinMind-ML mengirim angka proyeksi
-    **tanpa** ``as_of`` — kondisi kontrak yang tidak lengkap. Dengan begitu
-    tanggal sistem tidak pernah ikut terpakai secara diam-diam pada snapshot
-    historis.
-    """
-
-    def today(self) -> date:
-        return date.today()
-
-
-#: Sentinel sekali pakai untuk fallback di atas. Dibuat satu kali agar mudah
-#: dicari dan diganti bila kelak kontrak ML berubah.
-_SYSTEM_DATE_SENTINEL = _SystemDateFallback()
 
 
 def get_default_month() -> str:
@@ -189,10 +169,9 @@ def project_month_end_expense(
     - bila ``as_of`` tidak dikirim, ML memakai ``history["date"].max()``.
 
     Karena ``projected_7d_expense`` mencakup ``as_of + 1 .. as_of + 7``,
-    sisa hari yang belum tercakup proyeksi adalah ``last_day - as_of - 7``,
-    dan total hari yang dicakup model adalah 7. Dengan begitu estimasi akhir
-    bulan **tidak pernah** menghitung hari yang sudah ada di dalam proyeksi
-    dua kali, dan bulan yang sudah tutup bernilai tepat sama dengan realisasi.
+    semua sisa hari bulan dihitung dengan laju ``projected_7d_expense / 7``.
+    Realisasi hanya mencakup hari sampai ``as_of``; tujuh hari pertama belum
+    termasuk di dalamnya. Sisa bulan di bawah tujuh hari diprorata.
 
     Bila ``as_of`` sudah melewati akhir bulan, hasilnya sama dengan realisasi.
     Bila proyeksi tidak tersedia (``INSUFFICIENT_HISTORY``), realisasi dipakai
@@ -211,21 +190,17 @@ def project_month_end_expense(
         return actual
 
     daily_pace = max(0.0, float(projected_7d_expense)) / ML_HORIZON_DAYS
-    uncovered_days = max(0, remaining_days - ML_HORIZON_DAYS)
-    return round(actual + daily_pace * uncovered_days, 2)
+    return round(actual + daily_pace * remaining_days, 2)
 
 
 def resolve_effective_income(
     raw_income: float, monthly_budget: float
 ) -> tuple[float, str]:
     """
-    Resolve primary fund source for a month:
-    use actual income transactions if > 0, otherwise fall back to monthly_budget.
+    Return actual income only. A spending limit is not money received.
     """
     if raw_income > 0:
         return round(float(raw_income), 2), "transaksi"
-    if monthly_budget > 0:
-        return round(float(monthly_budget), 2), "anggaran"
     return 0.0, "kosong"
 
 
@@ -343,7 +318,7 @@ def _fetch_month_expense_totals(
             Transaction.user_id == user_id,
             Transaction.jenis == TransactionType.PENGELUARAN.value,
             Transaction.tanggal >= first_day,
-            Transaction.tanggal <= last_day,
+            Transaction.tanggal <= min(last_day, date.today()),
         )
         .group_by(Transaction.kategori)
         .all()
@@ -416,38 +391,6 @@ def _build_category_breakdown(
     }
 
 
-def _build_daily_trend(
-    per_category_month: dict[str, float],
-    days_in_month: int,
-    today: date,
-    is_current_month: bool,
-) -> list[dict[str, Any]]:
-    """Bangun deret harian kumulatif sebagai estimasi tampilan.
-
-    Realisasi harian tidak dikirim FinMind-ML, jadi kurva disusun dari
-    rata-rata linear: realisasi bulanan disebar merata sampai hari ini.
-    """
-    actual_total = round(sum(per_category_month.values()), 2)
-    elapsed = today.day if is_current_month else days_in_month
-    elapsed = max(1, min(elapsed, days_in_month))
-    daily_average = actual_total / elapsed if days_in_month else 0.0
-
-    trend: list[dict[str, Any]] = []
-    for day in range(1, days_in_month + 1):
-        reached = min(day, elapsed)
-        cumulative = round(daily_average * reached, 2)
-        trend.append(
-            {
-                "day": day,
-                "date": f"{today.year:04d}-{today.month:02d}-{day:02d}",
-                "daily_expense": round(daily_average, 2),
-                "cumulative_actual": cumulative,
-                "cumulative_projected": cumulative,
-            }
-        )
-    return trend
-
-
 def _resolve_ml_projection(
     db: Session,
     user: User,
@@ -479,6 +422,9 @@ def _resolve_ml_projection(
     history = _fetch_prediction_history(db, user.id, as_of)
     try:
         bundle = build_ml_payload(user, history, as_of=as_of)
+    except MLInputError as error:
+        logger.warning("Permintaan ML ditolak: %s", error)
+        return None, MODEL_STATUS_INVALID_INPUT, str(error), None, {}
     except MLAdapterError as error:
         logger.warning("Data tidak dapat dikirim ke FinMind-ML: %s", error)
         return None, MODEL_STATUS_INSUFFICIENT_HISTORY, str(error), None, {}
@@ -503,8 +449,12 @@ def _resolve_ml_projection(
         return None, MODEL_STATUS_UNAVAILABLE, str(error), bundle.audit, {}
 
     rules = dict(response.rules or {})
+    if len(response.predictions) != 1:
+        return None, MODEL_STATUS_UNAVAILABLE, "Respons ML harus memuat tepat satu pengguna.", bundle.audit, {}
     prediction = response.prediction
     if not prediction.has_prediction:
+        if prediction.status != ml_client.STATUS_INSUFFICIENT_HISTORY:
+            return None, MODEL_STATUS_UNAVAILABLE, "Respons prediksi ML tidak lengkap.", bundle.audit, {}
         return (
             prediction,
             MODEL_STATUS_INSUFFICIENT_HISTORY,
@@ -512,6 +462,11 @@ def _resolve_ml_projection(
             bundle.audit,
             rules,
         )
+    if (prediction.student != bundle.student or prediction.as_of != bundle.as_of
+            or prediction.horizon_days != ML_HORIZON_DAYS
+            or not math.isfinite(float(prediction.predicted_total_expense_7d))
+            or float(prediction.predicted_total_expense_7d) < 0):
+        return None, MODEL_STATUS_UNAVAILABLE, "Respons ML tidak sesuai identitas, tanggal, atau horizon permintaan.", bundle.audit, {}
     return prediction, MODEL_STATUS_OK, None, bundle.audit, rules
 
 
@@ -739,6 +694,7 @@ def _persist_budget_row(
     as_of: Optional[date],
     include_prediction: bool = True,
     previous_budget: Optional[float] = None,
+    invalidate_history: bool = False,
 ) -> BudgetPrediction:
     """Simpan hasil sinkronisasi ke ``budgets_predictions`` (insert/update).
 
@@ -780,6 +736,22 @@ def _persist_budget_row(
     angka karangan lebih buruk daripada tidak menyimpan apa pun.
     """
     is_new_row = budget_row is None
+
+    # Keep the last valid snapshot if an attempted refresh fails.
+    if (budget_row is not None and budget_row.prediction_state in {"fresh", "stale"}
+            and not view.available):
+        include_prediction = False
+    previous_payload = budget_row.category_predictions if budget_row is not None else {}
+    if view.available and include_prediction:
+        category_payload = {**category_payload, "_snapshot": {
+            "projection_version": 2,
+            "model_name": view.model_name,
+            "recent_weekly_pace": view.recent_weekly_pace,
+            "deviation_pct": view.deviation_pct,
+            "recent_window_days": view.recent_window_days,
+        }}
+    elif isinstance(previous_payload, dict) and "_snapshot" in previous_payload:
+        category_payload = {**category_payload, "_snapshot": previous_payload["_snapshot"]}
 
     values = _realisation_values(
         monthly_budget=monthly_budget,
@@ -852,6 +824,17 @@ def _persist_budget_row(
         ).items():
             setattr(budget_row, column, value)
 
+    if invalidate_history:
+        # A transaction in a previous month can change the current forecast's
+        # rolling features. Invalidate dependent snapshots as well.
+        first, last, _ = parse_month_bounds(target_month)
+        db.query(BudgetPrediction).filter(
+            BudgetPrediction.user_id == user_id,
+            BudgetPrediction.periode_bulan != target_month,
+            BudgetPrediction.prediction_state == PredictionState.FRESH.value,
+            BudgetPrediction.as_of_date >= first,
+            BudgetPrediction.as_of_date <= last + timedelta(days=180),
+        ).update({"prediction_state": PredictionState.STALE.value}, synchronize_session="fetch")
     db.commit()
     db.refresh(budget_row)
     return budget_row
@@ -871,8 +854,7 @@ def sync_budget_and_prediction(
     Args:
         include_prediction: Call FinMind-ML. Pass ``False`` on write paths
             (create/update/delete transaction) so a slow or down ML service
-            never blocks a data change; the projection refreshes on the next
-            read of the dashboard or predictions page. With ``False``, the
+            never blocks a data change; the projection refreshes only through POST /api/ml/predict. With ``False``, the
             realisation columns are still recomputed, but the previously
             stored prediction columns are left untouched instead of being
             overwritten with ``NULL``/``ML_DISABLED``.
@@ -884,6 +866,10 @@ def sync_budget_and_prediction(
     target_month = validate_target_month(target_month)
     first_day, last_day, _ = parse_month_bounds(target_month)
     as_of = date.today()
+
+    # Serialize writes for one account, including first-time snapshot creation.
+    # PostgreSQL locks across workers; SQLite tests serialize through their connection.
+    db.query(User.id).filter(User.id == user_id).with_for_update().first()
 
     budget_row = (
         db.query(BudgetPrediction)
@@ -903,15 +889,16 @@ def sync_budget_and_prediction(
     #:   * pemanggil memang meminta (``include_prediction``), dan
     #:   * baris ini belum punya snapshot, atau bulan target masih berjalan
     #:     (masih ada sisa hari yang bisa diproyeksikan).
-    has_snapshot = (
-        budget_row is not None
-        and budget_row.prediction_state
-        in {PredictionState.FRESH.value, PredictionState.STALE.value}
-    )
-    month_still_open = as_of <= last_day
-    write_prediction = include_prediction and (
-        not has_snapshot or month_still_open
-    )
+    # Historical/future periods must never receive a forecast based on today.
+    write_prediction = include_prediction and target_month == as_of.strftime("%Y-%m")
+    if (write_prediction and budget_row is not None
+            and budget_row.prediction_state == PredictionState.FRESH.value
+            and budget_row.as_of_date == as_of
+            and isinstance(budget_row.category_predictions, dict)
+            and budget_row.category_predictions.get("_snapshot", {}).get("projection_version") == 2
+            and (monthly_budget_override is None or
+                 round(float(monthly_budget_override), 2) == round(float(budget_row.monthly_budget or 0), 2))):
+        return read_budget_and_prediction(db, user_id, target_month)
 
     if monthly_budget_override is not None:
         monthly_budget = round(float(monthly_budget_override), 2)
@@ -936,7 +923,7 @@ def sync_budget_and_prediction(
             Transaction.user_id == user_id,
             Transaction.jenis == TransactionType.PEMASUKAN.value,
             Transaction.tanggal >= first_day,
-            Transaction.tanggal <= last_day,
+            Transaction.tanggal <= min(last_day, date.today()),
         )
         .scalar()
     )
@@ -971,33 +958,8 @@ def sync_budget_and_prediction(
         else None
     )
 
-    # Basis tanggal untuk menghitung sisa hari proyeksi.
-    #
-    # ``as_of`` **wajib** berasal dari respons ML karena maknanya adalah tanggal
-    # acuan prediksi (hari observasi terakhir), bukan tanggal hari ini. Memakai
-    # ``date.today()`` membuat snapshot bulan lampau dihitung seolah-olah
-    # diprediksi hari ini — persis kebocoran "tanggal sistem" yang harus
-    # dihindari.
-    #
-    # Fallback eksplisit: hanya bila model benar-benar memberikan angka proyeksi
-    # tetapi tidak menyertakan ``as_of`` (kontrak tidak lengkap). Kondisi itu
-    # dicatat di log supaya tidak lolos diam-diam. Ketika tidak ada proyeksi,
-    # ``as_of`` menjadi ``None`` dan ``project_month_end_expense`` mengembalikan
-    # realisasi apa adanya — tidak ada tanggal yang dikarang.
-    if predicted_7d is None:
-        projection_as_of: Optional[date] = None
-    elif prediction is not None and prediction.as_of is not None:
-        projection_as_of = prediction.as_of
-    else:
-        projection_as_of = _SYSTEM_DATE_SENTINEL.today()
-        logger.warning(
-            "FinMind-ML mengirim proyeksi 7 hari tanpa 'as_of' untuk user_id=%s "
-            "periode=%s; sisa hari dihitung dari tanggal sistem (%s). Ini "
-            "kondisi kontrak tidak lengkap, bukan perilaku normal.",
-            user_id,
-            target_month,
-            projection_as_of,
-        )
+    # _resolve_ml_projection validates identity, as_of and the seven-day horizon.
+    projection_as_of = prediction.as_of if predicted_7d is not None else None
 
     projected_month_end = project_month_end_expense(
         current_expense=current_expense,
@@ -1043,7 +1005,7 @@ def sync_budget_and_prediction(
             else (prediction.recent_window_days if prediction else None)
         ),
         rules_version=rules.get("version"),
-        usage_warning=prediction.usage_warning if prediction else None,
+        usage_warning=prediction.usage_warning if prediction else (error_message[:255] if error_message else None),
         history_days=(
             prediction.history_days
             if prediction is not None
@@ -1055,13 +1017,8 @@ def sync_budget_and_prediction(
         category_predictions=category_payload["breakdown"],
         category_predictions_map=category_payload["by_category"],
         projected_month_end=projected_month_end,
-        daily_trend=_build_daily_trend(
-            per_category_month=expense_per_category,
-            days_in_month=last_day.day,
-            today=as_of,
-            is_current_month=(target_month == as_of.strftime("%Y-%m")),
-        ),
-        training_samples=audit.history_days_available if audit else 0,
+        daily_trend=build_actual_daily_trend(db, user_id, target_month),
+        training_samples=0,  # User history length is not a training sample count.
         model_mode=model_status,
         error_message=error_message,
     )
@@ -1081,42 +1038,110 @@ def sync_budget_and_prediction(
         as_of=projection_as_of,
         include_prediction=write_prediction,
         previous_budget=previous_budget,
+        invalidate_history=not include_prediction and monthly_budget_override is None,
     )
 
     return budget_row, view, total_income
 
 
-def project_stored_snapshot(
-    ml_predicted_expense: float,
-    current_expense: float,
-) -> dict[str, float]:
-    """Nilai tampilan dari **snapshot prediksi tersimpan** (tanpa menulis apa pun).
+def read_budget_and_prediction(
+    db: Session, user_id: int, target_month: str,
+) -> tuple[Any, MLForecastView, float]:
+    """Read actuals and an existing snapshot without HTTP, flush, or commit.
 
-    ``build_dashboard_summary`` memanggil ``sync_budget_and_prediction`` yang
-    sengaja menandai setiap baris yang sudah punya snapshot sebagai ``STALE``
-    (fitur ML bergantung pada kategori/tanggal, bukan hanya total). Akibatnya
-    ``ml_predicted_expense`` di baris lama tidak lagi sama dengan angka yang
-    diterbitkan model.
-
-    Fungsi ini mengembalikan angka yang **tersimpan** apa adanya, supaya
-    dashboard mahasiswa dan dashboard admin menampilkan nilai yang identik:
-
-    - ``ml_predicted_expense`` — estimasi akhir bulan dari model (atau realisasi
-      bila belum pernah ada prediksi), tidak pernah ``max(realisasi, prediksi)``.
-    - ``projected_end_balance`` — ``predicted - realised``: selisih terhadap
-      anggaran yang **sama** dengan saat snapshot dibuat, karena keduanya
-      berasal dari baris yang sama. Bukan anggaran terbaru dikurangi prediksi
-      lama, yang mencampur dua basis berbeda.
-
-    Sengaja hanya membaca argumen: tidak ada query, tidak ada penulisan, jadi
-    aman dipanggil dari jalur render mana pun.
+    A detached value object keeps computed freshness/actuals out of the ORM.
+    ``never`` + ``NOT_GENERATED`` explicitly represents a missing snapshot.
     """
-    predicted = round(float(ml_predicted_expense or 0), 2)
-    realised = round(float(current_expense or 0), 2)
-    return {
-        "ml_predicted_expense": predicted,
-        "projected_end_balance": round(predicted - realised, 2),
+    month = validate_target_month(target_month)
+    first, last, _ = parse_month_bounds(month)
+    stored = db.query(BudgetPrediction).filter(
+        BudgetPrediction.user_id == user_id,
+        BudgetPrediction.periode_bulan == month,
+    ).first()
+    values = {
+        column.name: getattr(stored, column.name) if stored is not None else None
+        for column in BudgetPrediction.__table__.columns
     }
+    actual, categories = _fetch_month_expense_totals(db, user_id, first, last)
+    income = db.query(func.coalesce(func.sum(Transaction.nominal), 0)).filter(
+        Transaction.user_id == user_id,
+        Transaction.jenis == TransactionType.PEMASUKAN.value,
+        Transaction.tanggal >= first, Transaction.tanggal <= min(last, date.today()),
+    ).scalar()
+    budget = _as_float(values["monthly_budget"])
+    has_snapshot = values["prediction_state"] in {"fresh", "stale"}
+    snapshot_status = values["model_status"] or "NOT_GENERATED"
+    snapshot_state = values["prediction_state"] or "never"
+    if has_snapshot and month == date.today().strftime("%Y-%m"):
+        if values["as_of_date"] != date.today():
+            snapshot_state = "stale"
+    projected = _as_float(values["ml_predicted_expense"]) if has_snapshot else actual
+    category_payload = _build_category_breakdown(categories, actual, projected, first.month)
+    metadata = values["category_predictions"] or {}
+    metadata = metadata.get("_snapshot", {}) if isinstance(metadata, dict) else {}
+    if has_snapshot and month == get_default_month() and metadata.get("projection_version") != 2:
+        snapshot_state = "stale"
+    values.update(
+        user_id=user_id, periode_bulan=month, monthly_budget=budget,
+        current_expense=actual, real_remaining_budget=round(budget - actual, 2),
+        ml_predicted_expense=projected,
+        projected_end_balance=(
+            _as_float(values["projected_end_balance"]) if has_snapshot else budget - actual
+        ),
+        risk_status=values["risk_status"] or compute_real_risk_status(budget, actual),
+        prediction_state=snapshot_state, category_predictions=category_payload,
+        model_status=snapshot_status,
+    )
+    view = MLForecastView(
+        periode_bulan=month,
+        available=has_snapshot and snapshot_status == MODEL_STATUS_OK,
+        model_status=snapshot_status,
+        model_name=metadata.get("model_name", ""),
+        algorithm=metadata.get("model_name", ""),
+        as_of=values["as_of_date"],
+        predicted_7d_expense=(
+            _as_float(values["projected_7d_expense"]) if has_snapshot else None
+        ),
+        lower_bound=values["lower_bound"], upper_bound=values["upper_bound"],
+        tolerance=values["tolerance"], usage_warning=values["usage_warning"],
+        history_days=values["history_days"] or 0,
+        transaction_count=values["transaction_count"] or 0,
+        amounts_consistent=values["amounts_consistent"] is not False,
+        level=values["level"], level_rule=values["level_rule"],
+        rules_version=values["rules_version"],
+        recent_weekly_pace=metadata.get("recent_weekly_pace"),
+        deviation_pct=metadata.get("deviation_pct"),
+        recent_window_days=metadata.get("recent_window_days"),
+        category_predictions=category_payload["breakdown"],
+        category_predictions_map=category_payload["by_category"],
+        projected_month_end=projected, model_mode=snapshot_status,
+        daily_trend=build_actual_daily_trend(db, user_id, month),
+    )
+    return SimpleNamespace(**values), view, round(float(income or 0), 2)
+
+
+def build_actual_daily_trend(db: Session, user_id: int, target_month: str) -> list[dict[str, Any]]:
+    """Actual cumulative expenses, including zero-spending days in the period."""
+    first, last, days = parse_month_bounds(target_month)
+    end_day = min(date.today().day, days) if target_month == get_default_month() else days
+    if first > date.today():
+        return []
+    rows = db.query(Transaction.tanggal, func.sum(Transaction.nominal)).filter(
+        Transaction.user_id == user_id,
+        Transaction.jenis == TransactionType.PENGELUARAN.value,
+        Transaction.tanggal >= first, Transaction.tanggal <= min(last, date.today()),
+    ).group_by(Transaction.tanggal).all()
+    totals = {day.day: float(total) for day, total in rows}
+    cumulative = 0.0
+    points = []
+    for day in range(1, end_day + 1):
+        amount = totals.get(day, 0.0)
+        cumulative += amount
+        points.append({"day": day, "date": f"{target_month}-{day:02d}",
+                       "daily_expense": round(amount, 2),
+                       "cumulative_actual": round(cumulative, 2),
+                       "cumulative_projected": round(cumulative, 2)})
+    return points
 
 
 def build_dashboard_summary(
@@ -1128,7 +1153,7 @@ def build_dashboard_summary(
     target_month = validate_target_month(target_month)
     first_day, last_day, _ = parse_month_bounds(target_month)
 
-    budget_row, view, total_income = sync_budget_and_prediction(
+    budget_row, view, total_income = read_budget_and_prediction(
         db=db,
         user_id=user_id,
         target_month=target_month,
@@ -1139,7 +1164,7 @@ def build_dashboard_summary(
         .filter(
             Transaction.user_id == user_id,
             Transaction.tanggal >= first_day,
-            Transaction.tanggal <= last_day,
+            Transaction.tanggal <= min(last_day, date.today()),
         )
         .order_by(Transaction.tanggal.desc(), Transaction.id.desc())
         .limit(8)
@@ -1149,18 +1174,9 @@ def build_dashboard_summary(
     monthly_budget = round(float(budget_row.monthly_budget or 0), 2)
     current_expense = round(float(budget_row.current_expense or 0), 2)
 
-    # Angka prediksi yang **ditampilkan** harus berasal dari snapshot tersimpan,
-    # bukan dari hasil sinkronisasi barusan. ``sync_budget_and_prediction``
-    # menulis ulang kolom realisasi setiap dipanggil dan menandai baris yang
-    # sudah punya snapshot sebagai STALE; pada jalur itu ``ml_predicted_expense``
-    # dapat tertimpa realisasi. Memakai nilai tersimpan membuat dashboard
-    # mahasiswa dan admin menampilkan angka yang identik.
-    snapshot = project_stored_snapshot(
-        ml_predicted_expense=budget_row.ml_predicted_expense,
-        current_expense=current_expense,
-    )
-    ml_predicted = snapshot["ml_predicted_expense"]
-    projected_end_balance = snapshot["projected_end_balance"]
+    # Snapshot and its balance share the same stored budget basis.
+    ml_predicted = round(float(budget_row.ml_predicted_expense or 0), 2)
+    projected_end_balance = round(float(budget_row.projected_end_balance or 0), 2)
 
     # Fallback: use monthly_budget as primary fund source if no separate income transactions exist
     effective_income, income_source = resolve_effective_income(
@@ -1176,6 +1192,21 @@ def build_dashboard_summary(
         round((ml_predicted / monthly_budget) * 100.0, 1)
         if monthly_budget > 0
         else 0.0
+    )
+
+    # Jumlah transaksi pengeluaran pada periode target. Dihitung dari tabel
+    # transaksi (bukan dari audit payload ML) supaya angka ini tetap benar saat
+    # ML nonaktif, saat riwayat < 28 hari, atau saat layanan ML tidak tersedia.
+    month_expense_count = (
+        db.query(func.count(Transaction.id))
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.tanggal >= first_day,
+            Transaction.tanggal <= min(last_day, date.today()),
+            Transaction.jenis == TransactionType.PENGELUARAN.value,
+        )
+        .scalar()
+        or 0
     )
 
     return {
@@ -1232,7 +1263,12 @@ def build_dashboard_summary(
         "lower_bound": view.lower_bound,
         "upper_bound": view.upper_bound,
         "tolerance": view.tolerance,
-        "transaction_count": view.transaction_count,
+        # Jumlah transaksi **pengeluaran pengguna pada periode ini**, bukan
+        # jumlah baris yang dikirim ke FinMind-ML. Sebelumnya nilainya berasal
+        # dari audit payload ML, sehingga menjadi 0 ketika ML nonaktif, riwayat
+        # kurang dari 28 hari, atau layanan tidak dapat dihubungi — padahal
+        # realisasinya jelas ada dan `current_expense` tetap terisi.
+        "transaction_count": month_expense_count,
         "amounts_consistent": view.amounts_consistent,
         "prediction_horizon_days": view.horizon_days,
         "prediction_as_of": view.as_of.isoformat() if view.as_of else None,

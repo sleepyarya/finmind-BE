@@ -14,6 +14,7 @@ from app.security import get_current_user_api, require_web_mahasiswa
 from app.services.finance_sync import (
     MONTH_REGEX,
     get_default_month,
+    read_budget_and_prediction,
     sync_budget_and_prediction,
     validate_target_month,
 )
@@ -37,7 +38,7 @@ def mahasiswa_budgets_page(
         else get_default_month()
     )
 
-    current_budget, forecast, total_income = sync_budget_and_prediction(
+    current_budget, forecast, total_income = read_budget_and_prediction(
         db=db, user_id=user.id, target_month=selected_month
     )
 
@@ -128,9 +129,14 @@ def api_get_budget_by_month(
     db: Session = Depends(get_db),
 ):
     validated_month = validate_target_month(periode_bulan)
-    budget_row, _, _ = sync_budget_and_prediction(
-        db=db, user_id=current_user.id, target_month=validated_month
-    )
+    budget_row, _, _ = read_budget_and_prediction(db, current_user.id, validated_month)
+    if budget_row.id is None:
+        # Preserve the existing budget response contract for an unset period.
+        # This creates only an empty budget record; inference is POST /ml/predict.
+        budget_row, _, _ = sync_budget_and_prediction(
+            db, current_user.id, validated_month, monthly_budget_override=0,
+            include_prediction=False,
+        )
     return BudgetPredictionOut.model_validate(budget_row)
 
 
@@ -149,6 +155,7 @@ def api_upsert_budget(
         user_id=current_user.id,
         target_month=payload.periode_bulan,
         monthly_budget_override=payload.monthly_budget,
+        include_prediction=False,
     )
     return BudgetPredictionOut.model_validate(budget_row)
 
@@ -166,6 +173,7 @@ def api_update_budget_month(
         user_id=current_user.id,
         target_month=validated_month,
         monthly_budget_override=payload.monthly_budget,
+        include_prediction=False,
     )
     return BudgetPredictionOut.model_validate(budget_row)
 

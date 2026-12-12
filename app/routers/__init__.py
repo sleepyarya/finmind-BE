@@ -1,4 +1,5 @@
 from app.routers import (
+    analysis,
     auth,
     budgets,
     categories,
@@ -14,5 +15,6 @@ __all__ = [
     "categories",
     "budgets",
     "ml_predictions",
+    "analysis",
 ]
 

@@ -12,13 +12,15 @@ logger = logging.getLogger("finmind.seeder")
 DEFAULT_USERS = [
     {
         "nim": "244107020195",
-        "password": "244107020195",
+        "email": "arya.ramadhan@finmind.app",
+        "password": "FinMind123",
         "nama": "Arya Ramadhan",
         "role": UserRole.MAHASISWA.value,
     },
     {
         "nim": "admin",
-        "password": "admin",
+        "email": "admin@finmind.app",
+        "password": "Admin123",
         "nama": "Administrator FinMind",
         "role": UserRole.ADMIN.value,
     },
@@ -108,6 +110,7 @@ def seed_initial_data(db: Session) -> dict[str, int]:
         for item in DEFAULT_USERS:
             user = User(
                 nim=item["nim"],
+                email=item["email"],
                 password_hash=hash_password(item["password"]),
                 nama=item["nama"],
                 role=item["role"],

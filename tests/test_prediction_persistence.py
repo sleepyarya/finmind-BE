@@ -177,7 +177,7 @@ def _seed_history(db, user: User) -> None:
         (5, "Kos & Utilitas", 900000.0),
         (9, "Transportasi", 15000.0),
         (12, "Akademik & Buku", 60000.0),
-        (16, "Lainnya", 20000.0),
+        (16, "Kesehatan", 20000.0),
         (20, "Makanan & Minuman", 42000.0),
     ):
         db.add(
