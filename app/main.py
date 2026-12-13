@@ -20,6 +20,7 @@ from app.routers import (
 from app.security import WebAuthRedirect
 from app.seeder import seed_initial_data
 from app.services import ml_client
+from fastapi.middleware.cors import CORSMiddleware
 
 logger = logging.getLogger("finmind")
 
@@ -50,6 +51,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+    
 static_dir = APP_DIR / "static"
 static_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
