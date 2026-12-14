@@ -2,17 +2,19 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, 
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.database import get_db
-from app.models.user import User
-from app.schemas.auth import LoginRequest, LoginResponse, UserOut, _normalize_email
+from app.models.user import User, UserRole
+from app.schemas.auth import LoginRequest, LoginResponse, RegisterRequest, UserOut, _normalize_email
 from app.security import (
     create_access_token,
     dashboard_url_for_role,
     get_current_user_api,
     get_optional_user,
     verify_password,
+    hash_password,
 )
 from app.templating import templates
 
@@ -155,3 +157,26 @@ def api_logout(response: Response):
 def api_me(current_user: User = Depends(get_current_user_api)):
     return UserOut.model_validate(current_user)
 
+
+
+@router.post("/api/auth/register", response_model=UserOut, status_code=201)
+def api_register(payload: RegisterRequest, db: Session = Depends(get_db)):
+    if _find_user_by_email(db, payload.email):
+        raise HTTPException(status_code=409, detail="Email sudah terdaftar. Silakan masuk.")
+    if payload.nim and db.query(User).filter(User.nim == payload.nim).first():
+        raise HTTPException(status_code=409, detail="NIM sudah terdaftar.")
+    user = User(
+        nama=payload.nama,
+        nim=payload.nim,
+        email=payload.email,
+        password_hash=hash_password(payload.password),
+        role=UserRole.MAHASISWA.value,
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Email atau NIM sudah terdaftar.") from None
+    db.refresh(user)
+    return UserOut.model_validate(user)
